@@ -1,3 +1,5 @@
+import pytest
+
 from trug.config import Settings
 
 
@@ -86,3 +88,21 @@ def test_webauthn_from_env():
     assert s.rp_id == "trug.example.com"
     assert s.origin == "https://trug.example.com"
     assert s.session_days == 30
+
+
+def test_llm_timeout_default_is_generous_enough_for_thinking_models():
+    # gemini-3.5-flash and friends "think" before answering and routinely take
+    # 2-3s; the old hard-coded 2.0s budget timed every enrichment out.
+    s = Settings.load({}, None)
+    assert s.llm_timeout == 10.0
+
+
+def test_llm_timeout_from_env():
+    s = Settings.load({"TRUG_LLM_TIMEOUT": "7.5"}, None)
+    assert s.llm_timeout == 7.5
+
+
+@pytest.mark.parametrize("bad", ["0", "-1", "nan", "inf", "ten", ""])
+def test_llm_timeout_rejects_non_positive_or_non_finite(bad):
+    with pytest.raises(ValueError, match="TRUG_LLM_TIMEOUT"):
+        Settings.load({"TRUG_LLM_TIMEOUT": bad}, None)

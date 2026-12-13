@@ -175,7 +175,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Seed the client from the live config (store overriding env); reload() after
     # a config change rebuilds it in place — no redeploy.
     app.state.enricher = Enricher(
-        build_client(current_config(settings, llm_store)),
+        build_client(
+            current_config(settings, llm_store), timeout=settings.llm_timeout
+        ),
         repo,
         bus,
         settings.walk_order,
@@ -232,6 +234,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 _forwarded_seen_last[0] = now
                 auth_repo.mark_forwarded_header_seen()
         return await call_next(request)
+
+    # Baseline security headers on every response (PWA shell, API and OAuth).
+    # setdefault so a route that set a stricter value (the consent page's own
+    # frame-ancestors CSP / X-Frame-Options: DENY) keeps it. HSTS only when the
+    # configured origin is https, so a plain-http localhost dev box is never
+    # pinned. The CSP is deliberately narrow (framing/base/object only): it
+    # carries no script/style/form-action directives that could break the PWA
+    # or the consent form's redirect to a client's redirect_uri.
+    _https = settings.origin.lower().startswith("https://")
+
+    @app.middleware("http")
+    async def _security_headers(request: Request, call_next):
+        response = await call_next(request)
+        headers = response.headers
+        headers.setdefault("X-Content-Type-Options", "nosniff")
+        headers.setdefault("X-Frame-Options", "DENY")
+        headers.setdefault(
+            "Content-Security-Policy",
+            "frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+        )
+        headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        if _https:
+            headers.setdefault(
+                "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+            )
+        return response
 
     @app.get("/healthz")
     def healthz():

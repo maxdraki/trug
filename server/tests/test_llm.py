@@ -240,3 +240,69 @@ def test_llm_not_invoked_for_builtin_iconed_items():
 
         # Verify the fake client was never called
         assert fake_client.call_count == 0
+
+
+# --- per-request runtime timeout --------------------------------------------
+
+def _timeout_capturing_client(monkeypatch, captured, response_json):
+    import trug.llm as llm_mod
+
+    real_client = httpx.AsyncClient
+
+    def handler(request):
+        return httpx.Response(200, json=response_json)
+
+    def fake_client(*a, **k):
+        captured["timeout"] = k.get("timeout")
+        return real_client(*a, transport=httpx.MockTransport(handler), **k)
+
+    monkeypatch.setattr(llm_mod.httpx, "AsyncClient", fake_client)
+
+
+_OPENAI_OK = {"choices": [{"message": {"content": '{"ok": true}'}}]}
+_ANTHROPIC_OK = {"content": [{"text": '{"ok": true}'}]}
+
+
+@pytest.mark.parametrize("cfg,resp", [
+    ({"provider": "gemini", "api_key": "k", "model": "gemini-3.5-flash"}, _OPENAI_OK),
+    ({"provider": "anthropic", "api_key": "k"}, _ANTHROPIC_OK),
+])
+def test_runtime_default_timeout_is_not_the_old_two_seconds(monkeypatch, cfg, resp):
+    from trug.llm import DEFAULT_TIMEOUT
+    captured = {}
+    _timeout_capturing_client(monkeypatch, captured, resp)
+    client = build_client(cfg)
+    assert anyio.run(client.complete_json, "s", "u") == {"ok": True}
+    assert captured["timeout"] == DEFAULT_TIMEOUT == 10.0
+
+
+@pytest.mark.parametrize("cfg,resp", [
+    ({"provider": "gemini", "api_key": "k"}, _OPENAI_OK),
+    ({"provider": "anthropic", "api_key": "k"}, _ANTHROPIC_OK),
+])
+def test_build_client_timeout_is_used_per_request(monkeypatch, cfg, resp):
+    captured = {}
+    _timeout_capturing_client(monkeypatch, captured, resp)
+    client = build_client(cfg, timeout=4.5)
+    anyio.run(client.complete_json, "s", "u")
+    assert captured["timeout"] == 4.5
+
+
+def test_explicit_timeout_still_overrides_client_default(monkeypatch):
+    captured = {}
+    _timeout_capturing_client(monkeypatch, captured, _OPENAI_OK)
+    client = build_client({"provider": "gemini", "api_key": "k"}, timeout=4.5)
+
+    async def call():
+        return await client.complete_json("s", "u", timeout=20.0)
+
+    anyio.run(call)
+    assert captured["timeout"] == 20.0
+
+
+def test_enricher_reload_applies_configured_timeout():
+    settings = Settings.load({"LLM_API_KEY": "k", "TRUG_LLM_TIMEOUT": "6"}, None)
+    e = Enricher(None, Repository(":memory:"), EventBus(), ["Other"],
+                 settings=settings, store=None)
+    e.reload()
+    assert e.client is not None and e.client.timeout == 6.0
