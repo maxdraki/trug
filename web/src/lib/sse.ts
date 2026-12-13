@@ -22,6 +22,9 @@ const EVENT_NAMES = [
   'item_updated',
   'item_removed',
   'list_cleared',
+  'shop_added',
+  'shop_updated',
+  'shop_removed',
   // Not a list change at all — the store ignores it. It exists so a device
   // showing the "Frequently added" tray learns that a shortcut was forgotten
   // somewhere else, instead of offering it until the next reload.

@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 import ItemRow from './ItemRow.svelte';
 import type { Item } from '../lib/types';
 import { DUR } from '../lib/motion';
-import { AXIS_LOCK_PX } from '../lib/swipe';
+import { AXIS_LOCK_PX, HOLD_TO_EDIT_MS } from '../lib/swipe';
 import { pointerEvent } from '../lib/testing/pointer';
 import {
   contrast,
@@ -25,6 +25,7 @@ function item(partial: Partial<Item> & { id: string; name: string }): Item {
     created_at: new Date().toISOString(),
     checked_at: null,
     sort_key: 0,
+    shop_id: null,
     ...partial,
   };
 }
@@ -62,6 +63,18 @@ describe('ItemRow', () => {
       it(`reads a note at 4.5:1 on the shelf in ${flavour}`, () => {
         const vars = themeVars(flavour, 'peach');
         expect(contrast(resolveColour(fg, vars), resolveColour('var(--ctp-base)', vars))).toBeGreaterThanOrEqual(4.5);
+      });
+  });
+
+  // The pencil is the one visible way to edit or delete a row, so it clears the
+  // 3:1 a graphic needs in every flavour (Latte's overlay0 measured 2.56:1).
+  describe('pencil contrast', () => {
+    const file = new URL('./ItemRow.svelte', '' + import.meta.url);
+    const fg = declaration(file, '.icon-btn', 'color')!;
+    for (const flavour of FLAVOURS)
+      it(`shows the pencil at 3:1 on the shelf in ${flavour}`, () => {
+        const vars = themeVars(flavour, 'peach');
+        expect(contrast(resolveColour(fg, vars), resolveColour('var(--ctp-base)', vars))).toBeGreaterThanOrEqual(3);
       });
   });
 
@@ -159,5 +172,161 @@ describe('ItemRow swipe commit', () => {
     swipeTo(container as HTMLElement, 150);
 
     expect(onSwipeRight).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ItemRow shop name', () => {
+  it('shows the shop when given one, alongside any note', () => {
+    const { getByText } = render(ItemRow, {
+      props: { item: item({ id: 'h', name: 'Honey', note: 'runny' }), onToggle: vi.fn(), shopName: 'Market' },
+    });
+    expect(getByText('Market')).toBeTruthy();
+    expect(getByText(/runny/)).toBeTruthy();
+  });
+
+  it('sets the shop apart as a pill at the end of the row, not on the note line', () => {
+    const { container } = render(ItemRow, {
+      props: { item: item({ id: 'h', name: 'Honey', note: 'runny' }), onToggle: vi.fn(), shopName: 'Market' },
+    });
+    const shop = container.querySelector('.toggle > .shop-pill') as HTMLElement;
+    expect(shop.textContent?.trim()).toBe('Market');
+    expect(container.querySelector('.note')?.textContent?.trim()).toBe('runny');
+  });
+
+  it('adds no note line for a shop alone', () => {
+    const { container } = render(ItemRow, {
+      props: { item: item({ id: 'h', name: 'Honey' }), onToggle: vi.fn(), shopName: 'Market' },
+    });
+    expect(container.querySelector('.note')).toBeNull();
+    expect(container.querySelector('.shop-pill')?.textContent?.trim()).toBe('Market');
+  });
+
+  it('shows nothing extra without one', () => {
+    const { container } = render(ItemRow, {
+      props: { item: item({ id: 'h', name: 'Honey' }), onToggle: vi.fn() },
+    });
+    expect(container.querySelector('.shop-pill')).toBeNull();
+    expect(container.querySelector('.note')).toBeNull();
+  });
+});
+
+// With shops, a left swipe stops deleting and asks where to buy the item. It is
+// a question, not an outcome, so the row comes home and the picker opens at once.
+describe('ItemRow left swipe to pick a shop', () => {
+  it('springs the row back and asks straight away, instead of sliding it off', () => {
+    const onSwipeLeft = vi.fn();
+    const { container } = render(ItemRow, {
+      item: item({ id: 'h', name: 'Honey' }),
+      onToggle: vi.fn(),
+      onSwipeLeft,
+      leftAction: 'shop',
+    });
+
+    const { content } = swipeTo(container as HTMLElement, -150);
+
+    expect(onSwipeLeft).toHaveBeenCalledTimes(1);
+    expect(content.style.transform).not.toBe('translateX(-100%)');
+  });
+
+  it('leaves the row ready for the next gesture', () => {
+    const onSwipeLeft = vi.fn();
+    const { container } = render(ItemRow, {
+      item: item({ id: 'h', name: 'Honey' }),
+      onToggle: vi.fn(),
+      onSwipeLeft,
+      leftAction: 'shop',
+    });
+    swipeTo(container as HTMLElement, -150);
+    swipeTo(container as HTMLElement, -150);
+    expect(onSwipeLeft).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a shop behind the row, not a bin', () => {
+    const { container } = render(ItemRow, {
+      item: item({ id: 'h', name: 'Honey' }),
+      onToggle: vi.fn(),
+      onSwipeLeft: vi.fn(),
+      leftAction: 'shop',
+    });
+    const field = container.querySelector('.swipe-field.shop') as HTMLElement;
+    expect(field).toBeTruthy();
+    // The field is the whole row's ground, never the little pill (a shared
+    // class once gave it the pill's half-width capsule).
+    expect(field.classList.contains('shop-pill')).toBe(false);
+    expect(container.querySelector('.swipe-field.trash')).toBeNull();
+  });
+});
+
+// Holding a row opens its edit sheet (where Remove lives). Holding the icon is
+// still the reorder lift, and a hold that wanders is a scroll or a swipe.
+describe('ItemRow hold to edit', () => {
+  function setup() {
+    vi.useFakeTimers();
+    const onOpen = vi.fn();
+    const onToggle = vi.fn();
+    const { container } = render(ItemRow, {
+      item: item({ id: 'h', name: 'Honey' }),
+      onToggle,
+      onOpen,
+      onSwipeLeft: vi.fn(),
+    });
+    const row = container.querySelector('.row') as HTMLElement;
+    const name = container.querySelector('.name') as HTMLElement;
+    return { onOpen, onToggle, row, name, container };
+  }
+
+  it('opens the item after a still hold, and the release does not tick it off', () => {
+    const { onOpen, onToggle, name } = setup();
+    name.dispatchEvent(pointerEvent('pointerdown', { x: 10, y: 10 }));
+    vi.advanceTimersByTime(HOLD_TO_EDIT_MS);
+    window.dispatchEvent(pointerEvent('pointerup', { x: 10, y: 10 }));
+    (name.closest('button') as HTMLElement).click();
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(onToggle).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it('a quick tap still ticks off, and opens nothing', () => {
+    const { onOpen, name } = setup();
+    name.dispatchEvent(pointerEvent('pointerdown', { x: 10, y: 10 }));
+    vi.advanceTimersByTime(HOLD_TO_EDIT_MS / 3);
+    window.dispatchEvent(pointerEvent('pointerup', { x: 10, y: 10 }));
+    vi.advanceTimersByTime(HOLD_TO_EDIT_MS);
+    expect(onOpen).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it('a finger that moves (a scroll or a swipe) never becomes a hold', () => {
+    const { onOpen, name } = setup();
+    name.dispatchEvent(pointerEvent('pointerdown', { x: 10, y: 10 }));
+    window.dispatchEvent(pointerEvent('pointermove', { x: 10, y: 10 + AXIS_LOCK_PX + 4 }));
+    vi.advanceTimersByTime(HOLD_TO_EDIT_MS);
+    expect(onOpen).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it('holding the icon is left to the reorder lift', () => {
+    const { onOpen, container } = setup();
+    const chip = container.querySelector('.chip') as HTMLElement;
+    chip.dispatchEvent(pointerEvent('pointerdown', { x: 10, y: 10 }));
+    vi.advanceTimersByTime(HOLD_TO_EDIT_MS);
+    expect(onOpen).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+});
+
+describe('ItemRow left swipe to edit', () => {
+  it('springs back, shows a pencil behind the row, and asks to open the item', () => {
+    const onSwipeLeft = vi.fn();
+    const { container } = render(ItemRow, {
+      item: item({ id: 'h', name: 'Honey' }),
+      onToggle: vi.fn(),
+      onSwipeLeft,
+      leftAction: 'edit',
+    });
+    expect(container.querySelector('.swipe-field.edit')).toBeTruthy();
+    const { content } = swipeTo(container as HTMLElement, -150);
+    expect(onSwipeLeft).toHaveBeenCalledTimes(1);
+    expect(content.style.transform).not.toBe('translateX(-100%)');
   });
 });

@@ -6,6 +6,7 @@
   import AisleGroup from './AisleGroup.svelte';
   import ItemRow from './ItemRow.svelte';
   import ItemSheet from './ItemSheet.svelte';
+  import ShopPicker from './ShopPicker.svelte';
   import EmptyState from './EmptyState.svelte';
   import Toast from './Toast.svelte';
   import Icon from './Icon.svelte';
@@ -34,16 +35,21 @@
     store: Store;
     walkOrder: string[];
     drag?: DragController;
-    onUpdate: (id: string, fields: { note?: string | null; category?: string }) => Promise<void> | void;
+    onUpdate: (
+      id: string,
+      fields: { note?: string | null; category?: string; shop_id?: string | null },
+    ) => Promise<void> | void;
   } = $props();
 
   let editing = $state<Item | null>(null);
+  // The item a left swipe is asking "where to buy?" about, once there are shops.
+  let picking = $state<Item | null>(null);
   /* What an undo is FOR, which decides what it may displace.
      `check` is the cheap one: the row is sitting in the basket drawer, one tap
      from being back, so it is recoverable whether or not this notice survives.
      `delete` and `clear` are not — a deleted row takes its note with it, and a
      cleared basket takes a pile of them — so a check-off never displaces one. */
-  type UndoKind = 'check' | 'delete' | 'clear';
+  type UndoKind = 'check' | 'delete' | 'clear' | 'move';
   /* ONE undo notice, not two. There used to be a second — the cleared basket's
      — rendered by an `{:else if}` behind this one, keeping its own independent
      five seconds. Since a check-off is always armed later than a live clear and
@@ -216,6 +222,14 @@
   );
 
   const empty = $derived(groups.length === 0 && basket.length === 0);
+  // An empty shop view is not an empty list: say whose shelf it is.
+  const viewShop = $derived(store.shops.find((s) => s.id === store.view) ?? null);
+  // Rows name their shop only in All; inside a shop's view it goes without saying.
+  const shopNames = $derived(
+    store.view === null && store.shops.length
+      ? new Map(store.shops.map((s) => [s.id, s.name]))
+      : undefined,
+  );
 
   function toggle(id: string, holdMs: number = d(DUR.check)) {
     // Where the row is NOW decides everything: found on a shelf, this tap is a
@@ -284,7 +298,8 @@
     const { name } = item;
     const note = item.note ?? undefined;
     store.remove(item.id);
-    showSwipeUndo(`Deleted ${name}`, () => store.add(name, note), 'delete');
+    const restore = { shopId: item.shop_id ?? null, restore: true };
+    showSwipeUndo(`Deleted ${name}`, () => store.add(name, note, restore), 'delete');
   }
   function open(item: Item) {
     editing = item;
@@ -297,8 +312,10 @@
     // animation, and the snapshot the undo restores disagrees with the pile the
     // shopper watched leave.
     holds.releaseAll();
-    const snapshot = store.checked.slice();
+    // Clear takes every basket, not just this view's, so the undo must too.
+    const snapshot = store.allChecked.slice();
     if (!snapshot.length) return;
+    const elsewhere = snapshot.length - store.checked.length;
     // The cascade is only worth holding the drawer open for when the pile is
     // actually on screen: with the door shut there are no rows to see leave,
     // and pinning an emptied drawer there for another 400ms would be a pause
@@ -309,14 +326,17 @@
     if (clearing) {
       clearingTimer = setTimeout(
         () => (clearing = false),
-        d(DUR.clear) + staggerDelay(snapshot.length - 1) + 60,
+        d(DUR.clear) + staggerDelay(snapshot.length - elsewhere - 1) + 60,
       );
     }
     store.clearChecked();
     showSwipeUndo(
-      `Cleared ${snapshot.length} item${snapshot.length === 1 ? '' : 's'}`,
+      `Cleared ${snapshot.length} item${snapshot.length === 1 ? '' : 's'}` +
+        (store.view !== null && elsewhere > 0 ? `, ${elsewhere} elsewhere` : ''),
       () => {
-        for (const it of snapshot) store.add(it.name, it.note ?? undefined);
+        for (const it of snapshot) {
+          store.add(it.name, it.note ?? undefined, { shopId: it.shop_id ?? null, restore: true });
+        }
       },
       'clear',
     );
@@ -350,10 +370,26 @@
     u.onUndo();
   }
 
-  // Left-swipe: delete, with a 5s undo. Undo re-adds by name/note through the
-  // normal add path — its category re-resolves via the tier-0 / catalog lookup
-  // and it gets a fresh id, so this restores the item, not the exact prior row.
-  const swipeDelete = deleteWithUndo;
+  // A left swipe asks where to buy the item. It never deletes: delete was too
+  // easy to hit when the right swipe (to the basket) is the one people mean.
+  // Delete lives in the edit sheet, a hold or the pencil away. With no shops
+  // there is nothing to ask, so the swipe opens that sheet: a left swipe always
+  // means "more about this item".
+  function swipeShop(item: Item) {
+    picking = item;
+  }
+  // The picker's save. Moving an item out of the shop you're looking at makes
+  // it vanish from the view, so, like every other way a row disappears, it says
+  // where it went and offers it back.
+  async function pickShop(id: string, fields: { shop_id: string | null }) {
+    const before = picking?.shop_id ?? null;
+    const name = picking?.name ?? '';
+    await onUpdate(id, fields);
+    const to = fields.shop_id;
+    if (store.view === null || to === store.view) return;
+    const where = to === null ? 'the general list' : (store.shops.find((s) => s.id === to)?.name ?? 'another shop');
+    showSwipeUndo(`Moved ${name} to ${where}`, () => void onUpdate(id, { shop_id: before }), 'move', id);
+  }
   // Right-swipe (active rows only): the same check-off a tap performs, and the
   // same undo. All this adds is the hold window — the slide's length plus a
   // frame's grace, because a transition does not start until the next style
@@ -368,7 +404,14 @@
 
 <div class="list">
   {#if empty}
-    <EmptyState />
+    {#if viewShop}
+      <EmptyState
+        message={`Nothing for ${viewShop.name} yet`}
+        hint="add it below, or swipe an item left in All to pick its shop"
+      />
+    {:else}
+      <EmptyState />
+    {/if}
   {:else}
     <div class="shelf">
       {#each groups as group (group.category)}
@@ -380,8 +423,10 @@
           {drag}
           onToggle={toggle}
           onOpen={open}
-          onSwipeLeft={swipeDelete}
+          onSwipeLeft={store.shops.length ? swipeShop : open}
+          leftAction={store.shops.length ? 'shop' : 'edit'}
           onSwipeRight={swipeBasket}
+          {shopNames}
         />
       {/each}
     </div>
@@ -464,7 +509,7 @@
                   delay: clearing ? staggerDelay(i) : 0,
                 }}
               >
-                <ItemRow {item} onToggle={toggle} onOpen={open} onSwipeLeft={swipeDelete} pending={store.pendingIds.has(item.id)} />
+                <ItemRow {item} onToggle={toggle} onOpen={open} pending={store.pendingIds.has(item.id)} />
               </div>
             {/each}
           </div>
@@ -481,11 +526,25 @@
   </Toast>
 {/if}
 
+{#if picking}
+  {#key picking.id}
+    <ShopPicker
+      item={picking}
+      shops={store.shops}
+      online={store.online}
+      onPick={pickShop}
+      onClose={() => (picking = null)}
+    />
+  {/key}
+{/if}
+
 {#if editing}
   {#key editing.id}
     <ItemSheet
       item={editing}
       {walkOrder}
+      shops={store.shops}
+      online={store.online}
       onSave={onUpdate}
       onRemove={deleteWithUndo}
       onClose={() => (editing = null)}

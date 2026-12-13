@@ -16,6 +16,7 @@ function item(partial: Partial<Item> & { id: string; name: string }): Item {
     created_at: new Date().toISOString(),
     checked_at: null,
     sort_key: 0,
+    shop_id: null,
     ...partial,
   };
 }

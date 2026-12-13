@@ -515,3 +515,12 @@ describe('AddBar voice input', () => {
     expect(speech.dispose).toHaveBeenCalled();
   });
 });
+
+describe('AddBar placeholder', () => {
+  it('names the shop an add will go to', () => {
+    const { getByPlaceholderText } = render(AddBar, {
+      props: { search: async () => [], onAdd: () => {}, shopName: 'Boots' },
+    });
+    expect(getByPlaceholderText('Add to Boots…')).toBeTruthy();
+  });
+});

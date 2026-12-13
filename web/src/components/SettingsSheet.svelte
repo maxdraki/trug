@@ -17,12 +17,23 @@
   import { clearSnapshot, formatAge } from '../lib/snapshot';
   import { resolveIcon } from '../lib/resolveIcon';
   import Icon from './Icon.svelte';
+  import ShopsSettings from './ShopsSettings.svelte';
+  import type { Store } from '../lib/store.svelte';
 
   let {
     open,
     onClose,
     cookieAuth = false,
-  }: { open: boolean; onClose: () => void; cookieAuth?: boolean } = $props();
+    store,
+  }: {
+    open: boolean;
+    onClose: () => void;
+    cookieAuth?: boolean;
+    /** The list store, for the Shops section; omitted, the section is not shown. */
+    store?: Store;
+  } = $props();
+
+
 
   // 'auto' maps to a null flavour (follow the OS light/dark preference); the
   // named flavours pin a specific palette.
@@ -72,6 +83,7 @@
     | 'theme'
     | 'accent'
     | 'density'
+    | 'shops'
     | 'alerts'
     | 'devices'
     | 'members'
@@ -82,6 +94,7 @@
     theme: true,
     accent: true,
     density: true,
+    shops: false,
     alerts: true,
     devices: false,
     members: false,
@@ -683,6 +696,33 @@
           </div>
         {/if}
       </section>
+
+      <!-- People only: the ring and MCP tokens may tag items but not reshape
+           the household's shops, and the server refuses them (403). -->
+      {#if cookieAuth && store}
+        <section>
+          {@render disclosure('shops', 'Shops')}
+          {#if openSections.shops}
+            <div
+              class="region"
+              id="settings-region-shops"
+              role="region"
+              aria-label="Shops"
+              in:unfold
+              out:fold
+            >
+              <ShopsSettings
+                shops={store.shops}
+                online={store.online}
+                itemCount={(id) => store.shopItemCount(id)}
+                onCreate={(name) => store.createShop(name)}
+                onRename={(id, name) => store.renameShop(id, name)}
+                onDelete={(id) => store.deleteShop(id)}
+              />
+            </div>
+          {/if}
+        </section>
+      {/if}
 
       <!-- Only where the browser can actually buzz. Safari has never shipped
            `navigator.vibrate` and Firefox dropped it at 129, so on an iPhone —

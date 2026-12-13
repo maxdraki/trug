@@ -74,6 +74,9 @@ describe('connectEvents', () => {
       'item_removed',
       'item_updated',
       'list_cleared',
+      'shop_added',
+      'shop_removed',
+      'shop_updated',
     ]);
   });
 

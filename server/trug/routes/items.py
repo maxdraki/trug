@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from trug.auth import Principal, principal
 from trug.categories import resolve_category
+from trug.repo import UnknownShop
 
 router = APIRouter(prefix="/api")
 
@@ -15,6 +16,12 @@ class AddItem(BaseModel):
     id: str | None = None
     name: str
     note: str | None = None
+    # Tri-state: omitted applies the sticky rule, null makes the item general,
+    # an id puts it in that shop. Read presence from model_fields_set.
+    shop_id: str | None = None
+    # Undo replaying an item's original shop: not a new choice, so the
+    # catalogue's memory is left alone.
+    restore: bool = False
 
 
 class PatchItem(BaseModel):
@@ -23,6 +30,8 @@ class PatchItem(BaseModel):
     category: str | None = None
     # Reorder position; must be a finite number (no inf/nan).
     sort_key: float | None = Field(default=None, allow_inf_nan=False)
+    # null is meaningful (back to a general item), so it survives the drops below.
+    shop_id: str | None = None
 
 
 @router.get("/list")
@@ -40,7 +49,11 @@ def get_list(request: Request, user: Principal = Depends(principal)):
     # grouping must always include it even if a custom config omits it.
     group_order = walk_order if "Other" in walk_order else [*walk_order, "Other"]
     active = {cat: grouped[cat] for cat in group_order if cat in grouped}
-    return {"active": active, "checked": items["checked"]}
+    return {
+        "active": active,
+        "checked": items["checked"],
+        "shops": repo.list_shops(),
+    }
 
 
 @router.post("/items")
@@ -52,12 +65,15 @@ def add_item(
 ):
     repo = request.app.state.repo
     bus = request.app.state.bus
+    shop = {"shop_id": body.shop_id} if "shop_id" in body.model_fields_set else {}
     item, created = repo.add_item(
         id=body.id,
         name=body.name,
         note=body.note,
         source=user.source,
         added_by=user.name,
+        remember=not body.restore,
+        **shop,
     )
     response.headers["X-Created"] = "true" if created else "false"
     enricher = request.app.state.enricher
@@ -90,7 +106,10 @@ def patch_item(
     if "category" in fields:
         fields["category"] = resolve_category(fields["category"], walk_order)
 
-    item = repo.update_item(item_id, **fields)
+    try:
+        item = repo.update_item(item_id, **fields)
+    except UnknownShop:
+        raise HTTPException(status_code=409, detail="Shop not found")
     if item is None:
         raise HTTPException(status_code=404, detail="Item not found")
     if fields:

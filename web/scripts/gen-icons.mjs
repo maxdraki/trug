@@ -26,6 +26,7 @@ const UI_SLUGS = [
   'settings',
   'x',
   'pencil',
+  'building-store', // shop picker + left-swipe field
   'plus',
   // Header copy-list button: rest state + brief "copied" confirmation swap.
   'copy',

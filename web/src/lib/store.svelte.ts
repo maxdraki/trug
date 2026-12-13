@@ -2,9 +2,36 @@ import { uuidv7 } from 'uuidv7';
 import { ApiError } from './api';
 import { tidyName, normaliseName } from './text';
 import { readSnapshot, writeSnapshot } from './snapshot';
+import { readStored, writeStored } from './safeStorage';
 import type { api as realApi } from './api';
 import type { OpQueue } from './opqueue';
-import type { Item, Op } from './types';
+import type { Item, Op, Shop } from './types';
+
+/** localStorage key for the shop this device last looked at (absent = All). */
+export const VIEW_KEY = 'trug_view';
+/** When the current view was last on screen (ms since epoch, as a string). */
+export const VIEW_SEEN_KEY = 'trug_view_seen';
+/** Away longer than this and the app comes back on All: a shop view is for a
+ *  trip, and a stale one from last week hides the list and steers new adds. */
+export const VIEW_IDLE_MS = 3 * 60 * 60 * 1000;
+
+/** The remembered view, unless it was last seen too long ago. */
+function bootView(): string | null {
+  const stored = readStored(VIEW_KEY);
+  const seen = Number(readStored(VIEW_SEEN_KEY));
+  if (stored && seen && Date.now() - seen > VIEW_IDLE_MS) {
+    writeStored(VIEW_KEY, null);
+    return null;
+  }
+  return stored;
+}
+
+export interface AddOptions {
+  /** Explicit shop: an id, or null for anywhere. Omit to use the current view. */
+  shopId?: string | null;
+  /** An undo replay: put the shop back without rewriting the sticky memory. */
+  restore?: boolean;
+}
 
 export interface Group {
   category: string;
@@ -59,7 +86,16 @@ export interface StoreDeps {
 
 export interface Store {
   readonly groups: Group[];
+  /** The basket for the current view. */
   readonly checked: Item[];
+  /** Every checked item, whatever the view: what Clear checked takes. */
+  readonly allChecked: Item[];
+  /** Every active item, whatever the view: what "already on the list" means. */
+  readonly allActive: Item[];
+  readonly shops: Shop[];
+  /** The shop being viewed, or null for All. */
+  readonly view: string | null;
+  setView(shopId: string | null): void;
   readonly online: boolean;
   readonly pendingIds: Set<string>;
   /** Epoch ms of the snapshot the shelf booted from, or null if none. */
@@ -69,7 +105,13 @@ export interface Store {
   refresh(): Promise<void>;
   /** Flush any queued ops, then refetch — used on reconnect / regained network. */
   retry(): Promise<void>;
-  add(name: string, note?: string): Promise<void>;
+  add(name: string, note?: string, opts?: AddOptions): Promise<void>;
+  /** Items (shelf and basket) in a shop, whatever the current view. */
+  shopItemCount(shopId: string): number;
+  /** Shop management is live-only and throws ApiError (409 = name taken). */
+  createShop(name: string): Promise<Shop>;
+  renameShop(id: string, name: string): Promise<Shop>;
+  deleteShop(id: string): Promise<void>;
   toggle(id: string): Promise<void>;
   remove(id: string): Promise<void>;
   /**
@@ -101,6 +143,56 @@ export function createStore(deps: StoreDeps): Store {
   // whether the server has been reached this session (which retires the hint).
   let snapshotAt = $state<number | null>(null);
   let refreshed = $state(false);
+  let shops = $state<Shop[]>([]);
+  let view = $state<string | null>(bootView());
+
+  // --- shops and the current view ---
+
+  function inView(i: Item): boolean {
+    return view === null || i.shop_id === view;
+  }
+
+  function setView(shopId: string | null): void {
+    view = shopId;
+    writeStored(VIEW_KEY, shopId);
+    writeStored(VIEW_SEEN_KEY, String(Date.now()));
+  }
+
+  // An installed app is often resumed from the background, not reloaded, so the
+  // idle check runs on return too. Leaving stamps the time; coming back after
+  // VIEW_IDLE_MS drops to All.
+  let hiddenAt = 0;
+  function onVisibility(): void {
+    if (document.visibilityState === 'hidden') {
+      hiddenAt = Date.now();
+      writeStored(VIEW_SEEN_KEY, String(hiddenAt));
+      return;
+    }
+    if (view !== null && hiddenAt && Date.now() - hiddenAt > VIEW_IDLE_MS) setView(null);
+    hiddenAt = 0;
+  }
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+
+  /** A view of a shop that no longer exists falls back to All. */
+  function dropStaleView(): void {
+    if (view !== null && !shops.some((s) => s.id === view)) setView(null);
+  }
+
+  function upsertShop(shop: Shop): void {
+    const i = shops.findIndex((s) => s.id === shop.id);
+    shops = i === -1 ? [...shops, shop] : shops.map((s) => (s.id === shop.id ? shop : s));
+    schedulePersist();
+  }
+
+  /** Mirror of the server's delete: the shop goes, its items become general. */
+  function forgetShop(id: string): void {
+    shops = shops.filter((s) => s.id !== id);
+    const untag = (i: Item): Item => (i.shop_id === id ? { ...i, shop_id: null } : i);
+    active = active.map(untag);
+    checked = checked.map(untag);
+    dropStaleView();
+    schedulePersist();
+  }
 
   // --- snapshot persistence (last-known list, readable with no signal) ---
 
@@ -111,7 +203,7 @@ export function createStore(deps: StoreDeps): Store {
   function persistNow(): void {
     clearTimeout(persistTimer);
     persistTimer = undefined;
-    writeSnapshot([...active, ...checked]);
+    writeSnapshot([...active, ...checked], Date.now(), shops);
   }
 
   function schedulePersist(): void {
@@ -152,7 +244,13 @@ export function createStore(deps: StoreDeps): Store {
     pending = next;
   }
 
-  function optimisticRow(id: string, name: string, note: string | null, createdAt: string): Item {
+  function optimisticRow(
+    id: string,
+    name: string,
+    note: string | null,
+    createdAt: string,
+    shopId: string | null = null,
+  ): Item {
     return {
       id,
       name,
@@ -165,6 +263,7 @@ export function createStore(deps: StoreDeps): Store {
       created_at: createdAt,
       checked_at: null,
       sort_key: Date.now() / 1000,
+      shop_id: shopId,
     };
   }
 
@@ -184,6 +283,7 @@ export function createStore(deps: StoreDeps): Store {
 
     const buckets = new Map<string, Item[]>();
     for (const i of active) {
+      if (!inView(i)) continue;
       const key = keyFor(i);
       let arr = buckets.get(key);
       if (!arr) buckets.set(key, (arr = []));
@@ -406,8 +506,12 @@ export function createStore(deps: StoreDeps): Store {
 
   // --- public mutations ---
 
-  async function add(name: string, note?: string): Promise<void> {
+  async function add(name: string, note?: string, opts: AddOptions = {}): Promise<void> {
     const id = uuidv7();
+    // Adding from a shop's view is choosing that shop. In All, say nothing and
+    // let the server's sticky memory decide.
+    const shopId = opts.shopId !== undefined ? opts.shopId : (view ?? undefined);
+    const shop = shopId !== undefined ? { shop_id: shopId } : {};
     // Mirror the server's tidy_name so the optimistic row already reads as it
     // will once reconciled — no case-flash when the server row lands.
     const display = tidyName(name);
@@ -432,9 +536,9 @@ export function createStore(deps: StoreDeps): Store {
     const existing = [...active, ...checked].find((i) => normaliseName(i.name) === normaliseName(display));
     const optimisticId = existing ? existing.id : id;
     if (existing) {
-      place({ ...existing, status: 'active', checked_at: null });
+      place({ ...existing, status: 'active', checked_at: null, ...shop });
     } else {
-      place(optimisticRow(id, display, note ?? null, new Date().toISOString()));
+      place(optimisticRow(id, display, note ?? null, new Date().toISOString(), shopId ?? null));
     }
     addPending(optimisticId);
     // `pendingId` records which row is on screen for this op — see its doc on
@@ -442,7 +546,13 @@ export function createStore(deps: StoreDeps): Store {
     const op: Op = {
       opId: uuidv7(),
       kind: 'add',
-      item: { id, name: display, ...(note != null ? { note } : {}) },
+      item: {
+        id,
+        name: display,
+        ...(note != null ? { note } : {}),
+        ...shop,
+        ...(opts.restore ? { restore: true } : {}),
+      },
       pendingId: optimisticId,
       ts: new Date().toISOString(),
     };
@@ -524,6 +634,28 @@ export function createStore(deps: StoreDeps): Store {
     }
   }
 
+  function shopItemCount(shopId: string): number {
+    return active.filter((i) => i.shop_id === shopId).length +
+      checked.filter((i) => i.shop_id === shopId).length;
+  }
+
+  async function createShop(name: string): Promise<Shop> {
+    const shop = await api.createShop(name);
+    upsertShop(shop);
+    return shop;
+  }
+
+  async function renameShop(id: string, name: string): Promise<Shop> {
+    const shop = await api.renameShop(id, name);
+    upsertShop(shop);
+    return shop;
+  }
+
+  async function deleteShop(id: string): Promise<void> {
+    await api.deleteShop(id);
+    forgetShop(id);
+  }
+
   async function clearChecked(): Promise<void> {
     const prev = checked;
     checked = [];
@@ -547,8 +679,11 @@ export function createStore(deps: StoreDeps): Store {
         // when the op matched an existing row, that row is already here and
         // fabricating a second one under the op's fresh uuid would duplicate it.
         const id = localAddId(op);
-        const { name, note } = op.item!;
-        if (!find(id)) place(optimisticRow(id, name, note ?? null, op.ts));
+        const { name, note, shop_id } = op.item!;
+        // A shop deleted since the op was queued: the server will treat its id
+        // as absent, so show the row as general rather than in a shop no view has.
+        const shopId = shop_id && shops.some((s) => s.id === shop_id) ? shop_id : null;
+        if (!find(id)) place(optimisticRow(id, name, note ?? null, op.ts, shopId));
         ids.add(id);
         break;
       }
@@ -608,6 +743,8 @@ export function createStore(deps: StoreDeps): Store {
     for (const cat of Object.keys(res.active)) flat.push(...res.active[cat]);
     active = flat;
     checked = res.checked;
+    shops = res.shops ?? [];
+    dropStaleView();
 
     const ops = await queue.pending();
     const ids = new Set<string>();
@@ -650,6 +787,13 @@ export function createStore(deps: StoreDeps): Store {
         checked = [];
         schedulePersist();
         break;
+      case 'shop_added':
+      case 'shop_updated':
+        upsertShop(data as Shop);
+        break;
+      case 'shop_removed':
+        forgetShop((data as { id: string }).id);
+        break;
     }
   }
 
@@ -665,8 +809,14 @@ export function createStore(deps: StoreDeps): Store {
   if (snap) {
     active = snap.items.filter((i) => i.status !== 'checked');
     checked = snap.items.filter((i) => i.status === 'checked');
+    shops = Array.isArray(snap.shops) ? snap.shops : [];
     snapshotAt = snap.savedAt;
   }
+  // An old-format snapshot can't vouch for the remembered view, so show All
+  // until refresh. With no snapshot the shelf is empty anyway: keep the view
+  // and let refresh()'s dropStaleView() judge it.
+  if (snap && !Array.isArray(snap.shops)) view = null;
+  else if (snap) dropStaleView();
 
   // Re-apply any queued offline ops on top of the hydrated snapshot. The queue
   // is IndexedDB-backed (async), so this settles a tick after first paint, but
@@ -697,8 +847,22 @@ export function createStore(deps: StoreDeps): Store {
       return computeGroups();
     },
     get checked() {
+      return view === null ? checked : checked.filter(inView);
+    },
+    get allChecked() {
       return checked;
     },
+    get allActive() {
+      return active;
+    },
+
+    get shops() {
+      return shops;
+    },
+    get view() {
+      return view;
+    },
+    setView,
     get online() {
       return online;
     },
@@ -717,8 +881,15 @@ export function createStore(deps: StoreDeps): Store {
     toggle,
     remove,
     reorder,
+    shopItemCount,
+    createShop,
+    renameShop,
+    deleteShop,
     clearChecked,
     applyEvent,
-    dispose: () => clearTimeout(persistTimer),
+    dispose: () => {
+      clearTimeout(persistTimer);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
+    },
   };
 }

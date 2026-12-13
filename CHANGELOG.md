@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-13
+
+### Added
+
+- **Shops.** Set up separate shops, such as a farmers' market or a chemist, in Settings, and
+  switch between them with the buttons under the header. A shop's view shows only its items;
+  All still shows everything, with each item's shop on its row. If you don't add any shops,
+  nothing changes.
+- Swipe an item left to move it to a shop.
+- Items remember their shop the next time they're added, whether by typing, the ring or an
+  assistant.
+- In a shop's view, new items go to that shop and the add bar says so. The app goes back to All
+  after three hours away.
+- MCP: new `list_shops` tool. `get_shopping_list` and `add_items` take a shop by name.
+
+### Changed
+
+- Swiping left no longer deletes. Hold an item, or tap its pencil, to delete it. The pencil is
+  slightly bigger and darker.
+- Clearing the basket from a shop's view clears every basket. Undo puts each item back in its
+  own shop.
+- Only people can add, rename or delete shops. Ring and assistant tokens can read shops and tag
+  items.
+
+### Security
+
+- Dependency updates, including `pyasn1` (used for passkey sign-in) and several web build tools.
+  Building the web app yourself now needs Node 20.19 or later. The Docker image is unaffected.
+
 ## [0.5.1] - 2026-12-13
 
 ### Security
@@ -414,7 +443,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Single-container deployment via Docker, Docker Compose, and Railway, with a
   multi-arch (`amd64` + `arm64`) image published to GHCR on tagged releases.
 
-[Unreleased]: https://github.com/maxdraki/trug/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/maxdraki/trug/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/maxdraki/trug/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/maxdraki/trug/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/maxdraki/trug/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/maxdraki/trug/compare/v0.4.1...v0.4.2

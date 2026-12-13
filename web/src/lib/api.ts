@@ -1,4 +1,4 @@
-import type { Item, ListResponse, CatalogEntry, ItemStatus } from './types';
+import type { Item, ListResponse, CatalogEntry, ItemStatus, Shop } from './types';
 import { readStored, writeStored } from './safeStorage';
 
 const TOKEN_KEY = 'trug_token';
@@ -206,7 +206,13 @@ export const api = {
     return requestJson<ListResponse>('/api/list');
   },
 
-  async addItem(item: { id: string; name: string; note?: string }): Promise<{ item: Item; created: boolean }> {
+  async addItem(item: {
+    id: string;
+    name: string;
+    note?: string;
+    shop_id?: string | null;
+    restore?: boolean;
+  }): Promise<{ item: Item; created: boolean }> {
     const res = await request('/api/items', {
       method: 'POST',
       body: JSON.stringify(item),
@@ -224,7 +230,7 @@ export const api = {
 
   update(
     id: string,
-    fields: Partial<Pick<Item, 'status' | 'note' | 'category' | 'sort_key'>>,
+    fields: Partial<Pick<Item, 'status' | 'note' | 'category' | 'sort_key' | 'shop_id'>>,
   ): Promise<Item> {
     return requestJson<Item>(`/api/items/${id}`, {
       method: 'PATCH',
@@ -234,6 +240,26 @@ export const api = {
 
   async remove(id: string): Promise<void> {
     await request(`/api/items/${id}`, { method: 'DELETE' });
+  },
+
+  createShop(name: string): Promise<Shop> {
+    return requestJson<Shop>('/api/shops', { method: 'POST', body: JSON.stringify({ name }) });
+  },
+
+  renameShop(id: string, name: string): Promise<Shop> {
+    return requestJson<Shop>(`/api/shops/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    });
+  },
+
+  /** Resolves to how many items went back to the general list. */
+  async deleteShop(id: string): Promise<number> {
+    const { untagged } = await requestJson<{ untagged: number }>(
+      `/api/shops/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    );
+    return untagged;
   },
 
   async clearChecked(): Promise<number> {

@@ -13,6 +13,14 @@ export interface Item {
   checked_at: string | null;
   /** Drag-to-reorder position within an aisle. Ascending. */
   sort_key: number;
+  /** The shop this item is for, or null for anywhere. */
+  shop_id: string | null;
+}
+
+/** A standing, named view over the one list (docs/superpowers/specs/2026-12-13-shops.md). */
+export interface Shop {
+  id: string;
+  name: string;
 }
 
 export interface CatalogEntry {
@@ -26,6 +34,8 @@ export interface CatalogEntry {
 export interface ListResponse {
   active: Record<string, Item[]>;
   checked: Item[];
+  /** Absent from a pre-shops server; treat as none. */
+  shops?: Shop[];
 }
 
 export type OpKind = 'add' | 'check' | 'uncheck' | 'delete' | 'clear';
@@ -33,7 +43,12 @@ export type OpKind = 'add' | 'check' | 'uncheck' | 'delete' | 'clear';
 export interface Op {
   opId: string;
   kind: OpKind;
-  item?: { id: string; name: string; note?: string };
+  /**
+   * `shop_id` is tri-state on the wire: absent lets the server's sticky memory
+   * decide, null means anywhere, an id means that shop. `restore` marks an undo
+   * replay, which puts the shop back without rewriting the memory.
+   */
+  item?: { id: string; name: string; note?: string; shop_id?: string | null; restore?: boolean };
   itemId?: string;
   /**
    * `add` only: the id of the row this op actually put on screen, which is not

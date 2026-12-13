@@ -125,6 +125,7 @@ def test_tools_list_shape():
         "uncheck_item",
         "remove_item",
         "suggest_from_history",
+        "list_shops",
     }
     for t in tools:
         assert t["description"]

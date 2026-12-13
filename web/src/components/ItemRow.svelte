@@ -22,6 +22,7 @@
     VELOCITY_THRESHOLD,
     MIN_FLICK_PX,
     REDUCED_MOTION_TRIGGER_PX,
+    HOLD_TO_EDIT_MS,
   } from '../lib/swipe';
   import { resolveIcon } from '../lib/resolveIcon';
   import { swallowNextClick } from '../lib/dom';
@@ -36,20 +37,31 @@
     onSwipeRight,
     pending = false,
     index = 0,
+    shopName = null,
+    leftAction = 'delete',
   }: {
     item: Item;
     onToggle: (id: string) => void;
     onOpen?: (item: Item) => void;
     /** When present, the chip acts as a drag-to-reorder handle. */
     onDragStart?: (item: Item, ev: PointerEvent, rowEl: HTMLElement) => void;
-    /** Commit a left-swipe (delete). When absent, left-swipe is disabled. */
+    /** Commit a left-swipe (delete, or pick a shop: see leftAction). When
+     *  absent, left-swipe is disabled. */
     onSwipeLeft?: (item: Item) => void;
     /** Commit a right-swipe (send to basket). When absent, right-swipe is disabled. */
     onSwipeRight?: (item: Item) => void;
     pending?: boolean;
     /** Position within its group, used to stagger the ring-arrival glow. */
     index?: number;
+    /** The item's shop, shown on the note line in the All view; null hides it. */
+    shopName?: string | null;
+    /** What a left-swipe means. 'delete' slides the row away; 'shop' (where
+     *  to buy it?) and 'edit' are questions, so the row comes home and the
+     *  handler fires at once. */
+    leftAction?: 'delete' | 'shop' | 'edit';
   } = $props();
+
+  const LEFT_ICON = { delete: 'trash', shop: 'building-store', edit: 'pencil' } as const;
 
   // The row element the drag controller lifts and follows the pointer with.
   let rowEl = $state<HTMLElement>();
@@ -229,7 +241,14 @@
     committing = true;
     swallowNextClick();
     navigator.vibrate?.(10);
-    if (dir === 'left') {
+    if (dir === 'left' && leftAction !== 'delete') {
+      // A question, not an outcome: nothing leaves, so the row comes home and
+      // the picker opens straight away.
+      springBack();
+      cleanup(); // the row stays, so it must be ready for the next gesture
+      onSwipeLeft?.(item);
+      return;
+    } else if (dir === 'left') {
       // Slide the row fully off toward the trash, then hand off to the store
       // (the swipe slide and the row's own collapse read as one motion).
       //
@@ -282,13 +301,14 @@
   }
 
   function onMove(ev: PointerEvent): void {
-    if (ev.pointerId !== pointerId) return;
+    if (ev.pointerId !== pointerId || held) return;
     const dx = ev.clientX - startX;
     const dy = ev.clientY - startY;
     if (!swiping) {
       if (axis === null) {
         axis = axisLock(dx, dy, AXIS_LOCK_PX);
         if (axis === null) return;
+        clearHold(); // a finger that travels is scrolling or swiping, not holding
         if (axis === 'vertical') {
           cleanup(); // release to native scroll / drag-nothing
           return;
@@ -326,6 +346,13 @@
 
   function onUp(ev: PointerEvent): void {
     if (ev.pointerId !== pointerId) return;
+    if (held) {
+      // The release that ends a hold must not also tick the item off.
+      held = false;
+      swallowNextClick();
+      cleanup();
+      return;
+    }
     if (!swiping) {
       cleanup();
       return;
@@ -347,11 +374,13 @@
 
   function onCancel(ev: PointerEvent): void {
     if (ev.pointerId !== pointerId) return;
+    held = false;
     if (swiping) springBack();
     cleanup();
   }
 
   function cleanup(): void {
+    clearHold();
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onUp);
     window.removeEventListener('pointercancel', onCancel);
@@ -372,9 +401,39 @@
     latestDx = 0;
   }
 
+  // Hold to edit: a still press on the row (not the icon, which is the
+  // reorder handle) opens the edit sheet, where Remove lives.
+  let holdTimer = 0;
+  // Set when a hold has opened the sheet, so the release is swallowed rather
+  // than read as a tap, however long after the sheet opened it comes.
+  let held = false;
+  function clearHold(): void {
+    if (holdTimer) {
+      clearTimeout(holdTimer);
+      holdTimer = 0;
+    }
+  }
+  function startHold(): void {
+    clearHold();
+    if (!onOpen) return;
+    const open = onOpen;
+    const target = item;
+    holdTimer = window.setTimeout(() => {
+      holdTimer = 0;
+      held = true;
+      navigator.vibrate?.(10);
+      open(target);
+    }, HOLD_TO_EDIT_MS);
+  }
+
+  // A row can go mid-gesture (a partner's delete, a sync): take the window
+  // listeners and any pending hold with it.
+  $effect(() => cleanup);
+
   function onSwipeDown(ev: PointerEvent): void {
     if (committing) return;
-    if (!onSwipeLeft && !onSwipeRight) return;
+    if (!onSwipeLeft && !onSwipeRight && !onOpen) return;
+    held = false;
     if (ev.pointerType === 'mouse' && ev.button !== 0) return;
     // The chip is the reorder handle; the ⓘ/✕ are buttons. Neither starts a swipe.
     const t = ev.target as HTMLElement | null;
@@ -392,6 +451,7 @@
     window.addEventListener('pointermove', onMove, { passive: false });
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);
+    startHold();
   }
 </script>
 
@@ -410,6 +470,7 @@
   class:swipeable={!!onSwipeLeft || !!onSwipeRight}
   style={rowStyle}
   onpointerdown={onSwipeDown}
+  oncontextmenu={(e) => onOpen && e.preventDefault()}
 >
   <!-- Action affordances revealed behind the row body as it slides; aria-hidden,
        keyboard users reach the same actions via the ✕ button / basket toggle. -->
@@ -418,8 +479,12 @@
          names the place things end up; this names the act. -->
     <Icon name="check" size={20} stroke={2} />
   </div>
-  <div class="swipe-field trash" bind:this={trashFieldEl} aria-hidden="true">
-    <Icon name="trash" size={20} stroke={2} />
+  <div
+    class="swipe-field {leftAction === 'delete' ? 'trash' : leftAction}"
+    bind:this={trashFieldEl}
+    aria-hidden="true"
+  >
+    <Icon name={LEFT_ICON[leftAction]} size={20} stroke={2} />
   </div>
   <div class="swipe-content" bind:this={contentEl}>
   <button class="toggle" type="button" onclick={toggle} aria-pressed={checked}>
@@ -442,13 +507,20 @@
       <span class="name">
         {item.name}
       </span>
-      {#if item.note}<span class="note">{item.note}</span>{/if}
+      {#if item.note}
+        <span class="note">{item.note}</span>
+      {/if}
     </span>
+    {#if shopName}
+      <span class="shop-pill">
+        <span class="shop-name">{shopName}</span>
+      </span>
+    {/if}
   </button>
 
   {#if onOpen}
     <button class="icon-btn" type="button" onclick={() => onOpen?.(item)} aria-label="Edit {item.name}">
-      <Icon name="pencil" size={15} stroke={1.75} />
+      <Icon name="pencil" size={17} stroke={1.75} />
     </button>
   {/if}
   </div>
@@ -535,6 +607,15 @@
        2.27:1, under the 3:1 a graphic needs. */
     color: var(--accent-ink);
   }
+  /* Shop (left-swipe when the household has shops): a choice, not a loss, so
+     neutral ink on a quiet wash rather than the destructive red. */
+  .swipe-field.shop,
+  .swipe-field.edit {
+    justify-content: flex-end;
+    padding-right: calc(20px + var(--shelf-gutter, 0px));
+    background: var(--ctp-surface0);
+    color: var(--ctp-text);
+  }
   .swipe-field.trash {
     justify-content: flex-end;
     padding-right: calc(20px + var(--shelf-gutter, 0px));
@@ -598,6 +679,10 @@
     touch-action: none;
   }
   .toggle {
+    /* Holding a row is ours (hold to edit): no text selection or callout. */
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
     flex: 1 1 auto;
     display: flex;
     align-items: center;
@@ -662,6 +747,7 @@
      stack under the chip means a note costs no height at all and the list keeps
      one even rhythm whether or not an item carries one. */
   .labels {
+    flex: 1 1 auto;
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -706,6 +792,32 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* Which shop it's for, read at a glance in All: a small pill at the row's
+     end, apart from the note, drawn like the shop chips under the header so it
+     reads as the same thing. The item's name wins the space: the pill shrinks
+     before the name does. Ink, not accent: accent text fails 4.5:1 on Latte for
+     most accents (see RecentsGrid's .pill). */
+  .shop-pill {
+    flex: 0 4 auto;
+    display: inline-flex;
+    align-items: center;
+    min-width: 3.5em;
+    max-width: 45%;
+    margin-left: auto;
+    padding: 2px 10px;
+    border: var(--hairline);
+    border-radius: 999px;
+    color: var(--ctp-subtext1);
+    font-size: var(--row-note-size);
+    font-weight: 500;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+  .shop-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   /* De-emphasise a checked row through the strike + a hollowed, dimmed chip —
      NOT by dropping the text contrast. The name stays at subtext1, which clears
@@ -792,12 +904,15 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 32px;
-    height: 32px;
+    /* The one visible way to edit or delete a row, so a touch bigger and a
+       step darker than it was (32px, overlay0 at 2.56:1 in Latte); overlay1
+       clears 3:1 in every flavour. */
+    width: 36px;
+    height: 36px;
     border-radius: var(--radius);
     border: none;
     background: none;
-    color: var(--ctp-overlay0);
+    color: var(--ctp-overlay1);
     cursor: pointer;
     transition: color 120ms ease, background 120ms ease;
   }

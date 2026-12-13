@@ -19,7 +19,9 @@
     onToggle,
     onOpen,
     onSwipeLeft,
+    leftAction = 'delete',
     onSwipeRight,
+    shopNames,
   }: {
     category: string;
     items: Item[];
@@ -30,7 +32,11 @@
     onToggle: (id: string) => void;
     onOpen: (item: Item) => void;
     onSwipeLeft?: (item: Item) => void;
+    /** What a left swipe means on these rows: see ItemRow. */
+    leftAction?: 'delete' | 'shop' | 'edit';
     onSwipeRight?: (item: Item) => void;
+    /** Shop id to name, when rows should show their shop (the All view). */
+    shopNames?: Map<string, string>;
   } = $props();
 
   // This aisle is the live recategorise target — brighten its shelf-edge rule.
@@ -164,9 +170,11 @@
           {onOpen}
           onDragStart={drag && !held ? (it, ev, el) => drag.start(it, category, ev, el) : undefined}
           onSwipeLeft={held ? undefined : onSwipeLeft}
+          {leftAction}
           onSwipeRight={held ? undefined : onSwipeRight}
           index={i}
           pending={pendingIds.has(item.id) && !held}
+          shopName={item.shop_id ? (shopNames?.get(item.shop_id) ?? null) : null}
         />
       </div>
     {/each}

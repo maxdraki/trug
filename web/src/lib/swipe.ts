@@ -15,6 +15,10 @@ export type SwipeDir = 'left' | 'right';
 
 /** Travel (px) before the gesture axis is decided. */
 export const AXIS_LOCK_PX = 10;
+/** A still press this long on a row opens its edit sheet. Long enough that a
+ *  thumb resting while you read the list is rarely mistaken for it, short
+ *  enough not to feel like waiting (platform long-press is ~500ms). */
+export const HOLD_TO_EDIT_MS = 500;
 /** Commit once travel reaches this fraction of the row width. */
 export const DISTANCE_FRACTION = 0.35;
 /** …or on a flick faster than this (px per ms), provided it cleared MIN_FLICK. */
