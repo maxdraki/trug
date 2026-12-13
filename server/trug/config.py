@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -17,6 +18,10 @@ from trug.categories import DEFAULT_WALK_ORDER
 _MACHINE_TOKEN_KEYS = ("ring", "mcp")
 _DEFAULT_DB_PATH = "data/trug.db"
 _DEFAULT_LLM_MODEL = "claude-haiku-4-5"
+# Per-request budget (seconds) for runtime LLM calls: background enrichment and
+# capture parsing. Thinking models (e.g. gemini-3.5-flash) routinely take 2-3s,
+# so this must sit comfortably above that. Override with TRUG_LLM_TIMEOUT.
+DEFAULT_LLM_TIMEOUT = 10.0
 _DEFAULT_HOUSEHOLD = "Trug"
 _DEFAULT_STATIC_DIR = "../web/dist"
 _DEFAULT_RP_ID = "localhost"
@@ -45,6 +50,7 @@ class Settings:
     llm_api_key: str | None
     llm_model: str
     llm_base_url: str | None
+    llm_timeout: float
     static_dir: str
     rp_id: str
     origin: str
@@ -132,6 +138,17 @@ class Settings:
                 f"(got {trusted_proxy_hops})"
             )
 
+        raw_timeout = pick("TRUG_LLM_TIMEOUT", "llm_timeout", DEFAULT_LLM_TIMEOUT)
+        try:
+            llm_timeout = float(raw_timeout)
+        except (TypeError, ValueError):
+            llm_timeout = math.nan
+        if not math.isfinite(llm_timeout) or llm_timeout <= 0:
+            raise ValueError(
+                "TRUG_LLM_TIMEOUT must be a positive number of seconds "
+                f"(got {raw_timeout!r})"
+            )
+
         return cls(
             tokens=tokens,
             db_path=pick("TRUG_DB_PATH", "db_path", _DEFAULT_DB_PATH),
@@ -140,6 +157,7 @@ class Settings:
             llm_api_key=pick("LLM_API_KEY", "llm_api_key", None),
             llm_model=pick("LLM_MODEL", "llm_model", _DEFAULT_LLM_MODEL),
             llm_base_url=pick("LLM_BASE_URL", "llm_base_url", None),
+            llm_timeout=llm_timeout,
             static_dir=pick("TRUG_STATIC_DIR", "static_dir", _DEFAULT_STATIC_DIR),
             rp_id=pick("TRUG_RP_ID", "rp_id", _DEFAULT_RP_ID),
             origin=pick("TRUG_ORIGIN", "origin", _DEFAULT_ORIGIN),

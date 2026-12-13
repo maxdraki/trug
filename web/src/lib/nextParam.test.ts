@@ -51,4 +51,25 @@ describe('safeNext', () => {
   it('rejects undefined', () => {
     expect(safeNext(undefined)).toBeNull();
   });
+  it.each([
+    ['/\t/evil.com'],
+    ['/\n/evil.com'],
+    ['/\r/evil.com'],
+    ['/\t\\evil.com'],
+    ['/\u0000/evil.com'],
+    ['/oauth\\..\\x'],
+  ])('rejects whitespace/backslash tricks the URL parser normalises (%j)', (raw) => {
+    expect(safeNext(raw)).toBeNull();
+  });
+
+  it('rejects a value decoded from ?next=/%09/evil.com', () => {
+    const raw = new URLSearchParams('next=/%09/evil.com').get('next');
+    expect(safeNext(raw)).toBeNull();
+  });
+
+  it('still accepts an encoded authorize URL round-trip', () => {
+    const target = '/oauth/authorize?client_id=https%3A%2F%2Fclaude.ai%2Fx&state=a%2Fb';
+    const raw = new URLSearchParams(`next=${encodeURIComponent(target)}`).get('next');
+    expect(safeNext(raw)).toBe(target);
+  });
 });

@@ -10,16 +10,18 @@ import httpx
 
 from trug.bus import EventBus
 from trug.categories import resolve_category
-from trug.config import Settings
+from trug.config import DEFAULT_LLM_TIMEOUT, Settings
 from trug.icons import ICON_VOCABULARY
 from trug.normalise import normalise
 from trug.repo import Repository
 
 logger = logging.getLogger("trug.llm")
 
-_TIMEOUT = 2.0
+# Runtime per-request budget, used when a client is built without an explicit
+# one. The live value comes from Settings.llm_timeout (TRUG_LLM_TIMEOUT).
+DEFAULT_TIMEOUT = DEFAULT_LLM_TIMEOUT
 # The interactive "Test connection" path may cold-start a provider (Gemini,
-# Ollama, ...), so it gets a much longer budget than the 2.0s runtime timeout.
+# Ollama, ...), so it gets a longer budget than the runtime timeout.
 TEST_TIMEOUT = 20.0
 _MAX_TOKENS = 512
 _ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
@@ -86,9 +88,12 @@ class LLMClient(Protocol):
 class AnthropicClient:
     """Minimal Anthropic Messages API client returning parsed JSON."""
 
-    def __init__(self, api_key: str, model: str) -> None:
+    def __init__(
+        self, api_key: str, model: str, timeout: float = DEFAULT_TIMEOUT
+    ) -> None:
         self.api_key = api_key
         self.model = model
+        self.timeout = timeout
 
     async def complete_json(
         self, system: str, user: str, *, timeout: float | None = None
@@ -104,7 +109,7 @@ class AnthropicClient:
             "system": system,
             "messages": [{"role": "user", "content": user}],
         }
-        async with httpx.AsyncClient(timeout=timeout or _TIMEOUT) as client:
+        async with httpx.AsyncClient(timeout=timeout or self.timeout) as client:
             resp = await client.post(_ANTHROPIC_URL, headers=headers, json=payload)
             resp.raise_for_status()
             data = resp.json()
@@ -114,10 +119,17 @@ class AnthropicClient:
 class OpenAICompatClient:
     """Minimal OpenAI-compatible chat-completions client returning JSON."""
 
-    def __init__(self, api_key: str, model: str, base_url: str) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        base_url: str,
+        timeout: float = DEFAULT_TIMEOUT,
+    ) -> None:
         self.api_key = api_key
         self.model = model
         self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
 
     async def complete_json(
         self, system: str, user: str, *, timeout: float | None = None
@@ -135,7 +147,7 @@ class OpenAICompatClient:
             ],
         }
         url = f"{self.base_url}/chat/completions"
-        async with httpx.AsyncClient(timeout=timeout or _TIMEOUT) as client:
+        async with httpx.AsyncClient(timeout=timeout or self.timeout) as client:
             resp = await client.post(url, headers=headers, json=payload)
             resp.raise_for_status()
             data = resp.json()
@@ -271,7 +283,7 @@ async def list_models(cfg: dict | None) -> list[str]:
 
     ``cfg`` keys: ``provider`` (required), ``api_key``, ``base_url``. Uses
     ``TEST_TIMEOUT`` — an interactive call that may cold-start a provider — not
-    the 2.0s runtime budget. Raises on a provider/network error; the route turns
+    the runtime budget. Raises on a provider/network error; the route turns
     that into a scrubbed ``detail``."""
     ids, _ = await _fetch_models(cfg)
     return ids
@@ -285,10 +297,14 @@ async def list_models_with_labels(
     return await _fetch_models(cfg)
 
 
-def build_client(cfg: dict | None) -> LLMClient | None:
+def build_client(
+    cfg: dict | None, *, timeout: float = DEFAULT_TIMEOUT
+) -> LLMClient | None:
     """Build an ``LLMClient`` from a config dict, or ``None`` if not buildable.
 
     ``cfg`` keys: ``provider`` (required), ``api_key``, ``model``, ``base_url``.
+    ``timeout`` is the client's default per-request budget in seconds (the app
+    passes ``Settings.llm_timeout``).
     Returns ``None`` for an unknown provider or a config missing what its
     provider needs (a key for cloud providers, a base_url for ollama/custom).
     """
@@ -300,16 +316,18 @@ def build_client(cfg: dict | None) -> LLMClient | None:
     base_url = cfg.get("base_url") or None
 
     if provider == "anthropic":
-        return AnthropicClient(key, model) if key else None
+        return AnthropicClient(key, model, timeout) if key else None
     if provider == "gemini":
-        return OpenAICompatClient(key, model, _GEMINI_BASE_URL) if key else None
+        return OpenAICompatClient(key, model, _GEMINI_BASE_URL, timeout) if key else None
     if provider == "openai":
-        return OpenAICompatClient(key, model, _OPENAI_BASE_URL) if key else None
+        return OpenAICompatClient(key, model, _OPENAI_BASE_URL, timeout) if key else None
     if provider == "ollama":
         # No real key; a placeholder keeps the Bearer header well-formed.
-        return OpenAICompatClient(key or "ollama", model, base_url) if base_url else None
+        if not base_url:
+            return None
+        return OpenAICompatClient(key or "ollama", model, base_url, timeout)
     if provider == "custom":
-        return OpenAICompatClient(key, model, base_url) if base_url else None
+        return OpenAICompatClient(key, model, base_url, timeout) if base_url else None
     return None
 
 
@@ -365,7 +383,7 @@ async def enrich_name(
     ``icon`` is normalised to a vocabulary slug or ``None``; ``category`` is
     resolved to an allowed aisle (falling back to the last one). ``timeout``,
     when given, overrides the client's per-request timeout (the test path uses a
-    longer budget than the 2.0s runtime default).
+    longer budget than the runtime default).
     """
     allowed = ", ".join(walk_order)
     icons = ", ".join(ICON_VOCABULARY)
@@ -422,7 +440,10 @@ class Enricher:
         wired in (e.g. bare unit-test enrichers)."""
         if self.settings is None:
             return
-        self.client = build_client(current_config(self.settings, self.store))
+        self.client = build_client(
+            current_config(self.settings, self.store),
+            timeout=self.settings.llm_timeout,
+        )
 
     async def parse(self, text: str) -> list[dict]:
         """Parse a capture into item dicts; heuristic fallback on any error."""

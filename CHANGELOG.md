@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-13
+
+### Security
+
+- **A crafted sign-in link could send you to another site.** After signing in, Trug follows the
+  link's `?next=` to put you back where you were. A value with an encoded tab or newline slipped
+  past the check and redirected to an outside address. `?next=` must now resolve to Trug itself,
+  and anything else lands you on the list.
+- **Baseline security headers on every response.** Trug now sends `X-Content-Type-Options`,
+  `X-Frame-Options: DENY`, a narrow `Content-Security-Policy` (no framing, no `<base>` or plugin
+  tricks), a `Referrer-Policy`, and `Strict-Transport-Security` when served over HTTPS.
+- **A tighter build.** The CI and release workflows pin every action to a commit SHA and verify
+  the tools they download, and the dependency bumps since 0.5.0 clear the open advisories in the
+  web toolchain and `certifi`. Nothing about how Trug runs changes.
+
+### Fixed
+
+- LLM enrichment and capture parsing no longer time out against thinking models such as
+  `gemini-3.5-flash`, which take 2-3s to answer. The hard-coded 2s per-request budget is now
+  10s by default and configurable with `TRUG_LLM_TIMEOUT`. Enrichment still runs in the
+  background, so adding an item never waits on it.
+
 ## [0.5.0] - 2026-09-27
 
 ### Changed
@@ -392,7 +414,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Single-container deployment via Docker, Docker Compose, and Railway, with a
   multi-arch (`amd64` + `arm64`) image published to GHCR on tagged releases.
 
-[Unreleased]: https://github.com/maxdraki/trug/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/maxdraki/trug/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/maxdraki/trug/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/maxdraki/trug/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/maxdraki/trug/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/maxdraki/trug/compare/v0.4.0...v0.4.1

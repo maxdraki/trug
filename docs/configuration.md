@@ -101,6 +101,7 @@ All optional — Trug icons and sorts common groceries with no key at all. See
 | `LLM_API_KEY` | — | Enables enrichment when present. |
 | `LLM_MODEL` | `claude-haiku-4-5` | Model id. |
 | `LLM_BASE_URL` | — | Point at an OpenAI-compatible endpoint. This switches the wire protocol, not just the host. |
+| `TRUG_LLM_TIMEOUT` | `10` | Seconds each enrichment/capture-parse call may take before Trug gives up and falls back. Thinking models (e.g. `gemini-3.5-flash`) need well over 2s. |
 | `TRUG_SECRET` | — | Encrypts an in-app saved key at rest. |
 
 `LLM_BASE_URL` is the one that surprises people: any non-empty value makes Trug POST OpenAI-shaped

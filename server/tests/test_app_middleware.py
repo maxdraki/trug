@@ -149,3 +149,34 @@ def test_favicon_ico_serves_png_when_static_present(tmp_path):
     assert r.status_code == 200
     assert r.headers["content-type"] == "image/png"
     assert r.content.startswith(b"\x89PNG")
+
+
+# --- security headers --------------------------------------------------------
+
+
+def test_security_headers_on_api_and_health():
+    client = TestClient(create_app(_settings()))
+    for path in ("/healthz", "/api/list"):
+        resp = client.get(path)
+        assert resp.headers["X-Content-Type-Options"] == "nosniff"
+        assert resp.headers["X-Frame-Options"] == "DENY"
+        assert "frame-ancestors 'none'" in resp.headers["Content-Security-Policy"]
+        assert resp.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
+        assert resp.headers["Strict-Transport-Security"].startswith("max-age=")
+
+
+def test_no_hsts_for_plain_http_origin():
+    settings = Settings.load(
+        {
+            "TRUG_TOKEN_RING": "tok-ring",
+            "TRUG_TOKEN_MCP": "tok-mcp",
+            "TRUG_BOOTSTRAP_TOKEN": "boot",
+            "TRUG_DB_PATH": ":memory:",
+            "TRUG_RP_ID": "localhost",
+            "TRUG_ORIGIN": "http://localhost:8000",
+        },
+        None,
+    )
+    resp = TestClient(create_app(settings)).get("/healthz")
+    assert "Strict-Transport-Security" not in resp.headers
+    assert resp.headers["X-Frame-Options"] == "DENY"
