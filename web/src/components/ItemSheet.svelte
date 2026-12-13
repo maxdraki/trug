@@ -1,17 +1,26 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import type { Item } from '../lib/types';
+  import { ApiError } from '../lib/api';
+  import type { Item, Shop } from '../lib/types';
 
   let {
     item,
     walkOrder,
+    shops = [],
+    online = true,
     onSave,
     onRemove,
     onClose,
   }: {
     item: Item;
     walkOrder: string[];
-    onSave: (id: string, fields: { note?: string | null; category?: string }) => Promise<void> | void;
+    shops?: Shop[];
+    /** Moving an item to a shop is live-only, so the picker waits for a connection. */
+    online?: boolean;
+    onSave: (
+      id: string,
+      fields: { note?: string | null; category?: string; shop_id?: string | null },
+    ) => Promise<void> | void;
     /** Takes the whole row, not its id: deleting one also retires its
      *  catalogue shortcut, and the undo has to re-add it by name and note. */
     onRemove: (item: Item) => void;
@@ -22,13 +31,28 @@
   // item (keyed by id in ListView), so we intentionally capture initial values.
   let note = $state(untrack(() => item.note ?? ''));
   let category = $state(untrack(() => item.category ?? 'Other'));
+  // '' stands for "Anywhere" (a select's value is a string).
+  let shop = $state(untrack(() => item.shop_id ?? ''));
   let saving = $state(false);
+  let error = $state<string | null>(null);
 
   async function save() {
     saving = true;
+    error = null;
     try {
-      await onSave(item.id, { note: note.trim() || null, category });
+      // Send the shop only when it changed: setting it is remembered for next
+      // time, and saving a note is not a choice about where to buy it.
+      const shopId = shop || null;
+      const shopChange = shopId !== (item.shop_id ?? null) ? { shop_id: shopId } : {};
+      await onSave(item.id, { note: note.trim() || null, category, ...shopChange });
       onClose();
+    } catch (err) {
+      // Keep the sheet open with the edit intact, and say why.
+      console.error(`[trug] could not save ${item.name}`, err);
+      error =
+        err instanceof ApiError && err.status === 409
+          ? 'That shop has gone. Pick another.'
+          : 'Couldn’t save that. Check your connection and try again.';
     } finally {
       saving = false;
     }
@@ -63,8 +87,23 @@
     </select>
   </label>
 
+  {#if shops.length}
+    <label>
+      <span>Shop</span>
+      <select bind:value={shop} disabled={!online}>
+        <option value="">Anywhere</option>
+        {#each shops as s (s.id)}
+          <option value={s.id}>{s.name}</option>
+        {/each}
+      </select>
+    </label>
+  {/if}
+
+  {#if shops.length && !online}<p class="hint">Shops can be changed once you’re back online.</p>{/if}
+  {#if error}<p class="hint error" role="status">{error}</p>{/if}
+
   <div class="actions">
-    <button class="danger" type="button" onclick={() => { onRemove(item); onClose(); }}>Remove</button>
+    <button class="danger" type="button" onclick={() => { onRemove(item); onClose(); }}>Delete</button>
     <div class="spacer"></div>
     <button class="ghost" type="button" onclick={onClose}>Cancel</button>
     <button class="primary" type="button" onclick={save} disabled={saving}>Save</button>
@@ -115,6 +154,14 @@
     font-weight: 500;
     letter-spacing: -0.01em;
     color: var(--ctp-text);
+  }
+  .hint {
+    margin: 0;
+    font-size: 13px;
+    color: var(--ctp-subtext0);
+  }
+  .hint.error {
+    color: var(--ctp-red);
   }
   label {
     display: flex;

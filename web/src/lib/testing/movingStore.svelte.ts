@@ -74,6 +74,11 @@ export function movingStore(groups: Group[], checked: Item[] = []): MovingStore 
     get checked() {
       return state.checked;
     },
+    get allChecked() {
+      return state.checked;
+    },
+    shops: [],
+    view: null,
     get pendingIds() {
       return state.pending;
     },

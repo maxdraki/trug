@@ -1,13 +1,16 @@
 <script lang="ts">
   import Logo from '../lib/Logo.svelte';
 
-  let { message = "Shelf's empty" }: { message?: string } = $props();
+  let {
+    message = "Shelf's empty",
+    hint = 'add the first thing below',
+  }: { message?: string; hint?: string } = $props();
 </script>
 
 <div class="empty">
   <span class="mark"><Logo size={44} /></span>
   <p>{message}</p>
-  <p class="hint">add the first thing below</p>
+  <p class="hint">{hint}</p>
 </div>
 
 <style>

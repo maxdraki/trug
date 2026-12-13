@@ -15,6 +15,7 @@
   import RecentsGrid from './RecentsGrid.svelte';
   import SettingsSheet from './SettingsSheet.svelte';
   import Toast from './Toast.svelte';
+  import ShopChips from './ShopChips.svelte';
   import Icon from './Icon.svelte';
   import Logo from '../lib/Logo.svelte';
 
@@ -194,7 +195,12 @@
 
   function onEvent(name: string, data: any) {
     if (name === 'item_added' && data?.source === 'ring' && typeof data.name === 'string') {
-      ringBatch.push(data.name);
+      // Sticky memory may have sent it to a shop you aren't looking at, where it
+      // would otherwise land out of sight: say where.
+      const shop = data.shop_id && data.shop_id !== store.view
+        ? store.shops.find((s) => s.id === data.shop_id)?.name
+        : undefined;
+      ringBatch.push(shop ? `${data.name} (${shop})` : data.name);
       if (!ringBatchTimer) ringBatchTimer = setTimeout(flushRingToast, 1000);
     }
     if (name === 'item_added' || name === 'item_removed' || name === 'catalog_forgotten') {
@@ -204,10 +210,11 @@
   }
 
   // Normalised names already on the list, so the recents grid can hide them.
+  // The whole list, not this view: a shortcut for something on another shop's
+  // shelf would move it here rather than add it.
   const activeNames = $derived(
     new Set(
-      store.groups
-        .flatMap((g) => g.items)
+      store.allActive
         .map((i) => i.name.toLowerCase().split(/\s+/).filter(Boolean).join(' ')),
     ),
   );
@@ -332,7 +339,10 @@
     };
   });
 
-  async function onUpdate(id: string, fields: { note?: string | null; category?: string }) {
+  async function onUpdate(
+    id: string,
+    fields: { note?: string | null; category?: string; shop_id?: string | null },
+  ) {
     const updated = await api.update(id, fields);
     store.applyEvent('item_updated', updated);
   }
@@ -363,6 +373,8 @@
     </div>
   </header>
 
+  <ShopChips shops={store.shops} view={store.view} onSelect={(id) => store.setView(id)} />
+
   {#if ownerless}
     <p class="ownerless" role="status">
       this instance has no owner yet — open it on HTTPS or localhost to create the first account.
@@ -385,7 +397,9 @@
   {/if}
 
   <main>
-    {#if !query.trim() && !listEmpty}
+    <!-- Not in a shop view: one tap there would move a staple into that shop
+         for good. It comes back when shops get their own pills. -->
+    {#if !query.trim() && !listEmpty && store.view === null}
       <RecentsGrid
         top={api.top}
         {activeNames}
@@ -399,7 +413,12 @@
   </main>
 
   <footer bind:clientHeight={footerH}>
-    <AddBar search={api.search} onAdd={(name) => store.add(name)} onQueryChange={(q) => (query = q)} />
+    <AddBar
+      search={api.search}
+      onAdd={(name) => store.add(name)}
+      onQueryChange={(q) => (query = q)}
+      shopName={store.shops.find((s) => s.id === store.view)?.name ?? null}
+    />
   </footer>
 
   {#if ringToast}
@@ -417,6 +436,7 @@
   <SettingsSheet
     open={settingsOpen}
     {cookieAuth}
+    {store}
     onClose={() => (settingsOpen = false)}
   />
 </div>

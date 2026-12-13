@@ -143,14 +143,42 @@ TOOLS = [
                         },
                         "required": ["name"],
                     },
-                }
+                },
+                "shop": {
+                    "type": "string",
+                    "description": (
+                        "Optional shop name (see list_shops). Tags every item for "
+                        "that shop, moving any already on the list, and Trug "
+                        "remembers it for next time."
+                    ),
+                },
             },
             "required": ["items"],
         },
     },
     {
         "name": "get_shopping_list",
-        "description": "Get the current shopping list: active items grouped by aisle, plus checked items.",
+        "description": (
+            "Get the current shopping list: active items grouped by aisle, plus "
+            "checked items. Each item names its shop, or null for anywhere. Pass "
+            "shop to see only what is wanted from that shop."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "shop": {
+                    "type": "string",
+                    "description": "Optional shop name (see list_shops) to filter by.",
+                }
+            },
+        },
+    },
+    {
+        "name": "list_shops",
+        "description": (
+            "List the household's shops by name. Items can be tagged with one "
+            "shop each; untagged items can be bought anywhere."
+        ),
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
@@ -227,11 +255,50 @@ def _tool_result(structured: dict, *, is_error: bool = False, ttl: bool = False)
     return result
 
 
-def _grouped_list(request: Request) -> dict:
-    """The /api/list shape: active items grouped by aisle in walk order."""
+def _shop_names(repo) -> dict[str, str]:
+    return {s["id"]: s["name"] for s in repo.list_shops()}
+
+
+def _present(item: dict, names: dict[str, str]) -> dict:
+    """An item as an assistant sees it: the shop by name, never by id."""
+    shown = {k: v for k, v in item.items() if k != "shop_id"}
+    shown["shop"] = names.get(item.get("shop_id"))
+    return shown
+
+
+def _shop_arg(args: dict) -> str | None:
+    """The ``shop`` argument, or None when absent or blank (blank = no filter)."""
+    shop = args.get("shop")
+    if shop is None:
+        return None
+    if not isinstance(shop, str):
+        raise KeyError("shop must be a string")
+    return shop.strip() or None
+
+
+def _resolve_shop(repo, name: str) -> str | None:
+    shop = repo.shop_by_name(name)
+    return shop["id"] if shop is not None else None
+
+
+def _unknown_shop(repo, name: str) -> dict:
+    shops = [s["name"] for s in repo.list_shops()]
+    return _tool_result(
+        {"shops": shops, "message": f"No shop called {name!r}. Shops: {', '.join(shops) or 'none'}"},
+        is_error=True,
+    )
+
+
+def _grouped_list(request: Request, shop_id: str | None = None) -> dict:
+    """The /api/list shape: active items grouped by aisle in walk order, with
+    shops by name. ``shop_id`` narrows it to one shop's items."""
     repo = request.app.state.repo
     walk_order = request.app.state.settings.walk_order
+    names = _shop_names(repo)
     items = repo.list_items()
+    if shop_id is not None:
+        items = {k: [i for i in v if i["shop_id"] == shop_id] for k, v in items.items()}
+    items = {k: [_present(i, names) for i in v] for k, v in items.items()}
     grouped: dict[str, list] = {}
     for item in items["active"]:
         category = resolve_category(item["category"], walk_order)
@@ -263,6 +330,13 @@ def _tool_add_items(request, caller, args) -> dict:
     repo = request.app.state.repo
     bus = request.app.state.bus
     enricher = request.app.state.enricher
+    shop = {}
+    if (name := _shop_arg(args)) is not None:
+        shop_id = _resolve_shop(repo, name)
+        if shop_id is None:
+            return _unknown_shop(repo, name)
+        shop = {"shop_id": shop_id}
+    names = _shop_names(repo)
     added = []
     for entry in args.get("items", []):
         item, created = repo.add_item(
@@ -271,6 +345,7 @@ def _tool_add_items(request, caller, args) -> dict:
             note=entry.get("note"),
             source=caller.source,
             added_by=caller.name,
+            **shop,
         )
         if created:
             bus.publish("item_added", item)
@@ -278,12 +353,21 @@ def _tool_add_items(request, caller, args) -> dict:
             bus.publish("item_updated", item)
         if enricher:
             enricher.schedule_on_add(item)
-        added.append({**item, "created": created})
+        added.append({**_present(item, names), "created": created})
     return _tool_result({"added": added})
 
 
 def _tool_get_shopping_list(request, caller, args) -> dict:
-    return _tool_result(_grouped_list(request), ttl=True)
+    shop_id = None
+    if (name := _shop_arg(args)) is not None:
+        shop_id = _resolve_shop(request.app.state.repo, name)
+        if shop_id is None:
+            return _unknown_shop(request.app.state.repo, name)
+    return _tool_result(_grouped_list(request, shop_id), ttl=True)
+
+
+def _tool_list_shops(request, caller, args) -> dict:
+    return _tool_result({"shops": list(_shop_names(request.app.state.repo).values())})
 
 
 def _tool_check_item(request, caller, args) -> dict:
@@ -297,7 +381,7 @@ def _tool_check_item(request, caller, args) -> dict:
         )
     item = repo.set_status(match["id"], "checked")
     bus.publish("item_updated", item)
-    return _tool_result({"matched": item})
+    return _tool_result({"matched": _present(item, _shop_names(repo))})
 
 
 def _tool_uncheck_item(request, caller, args) -> dict:
@@ -311,7 +395,7 @@ def _tool_uncheck_item(request, caller, args) -> dict:
         )
     item = repo.set_status(match["id"], "active")
     bus.publish("item_updated", item)
-    return _tool_result({"matched": item})
+    return _tool_result({"matched": _present(item, _shop_names(repo))})
 
 
 def _tool_remove_item(request, caller, args) -> dict:
@@ -326,7 +410,7 @@ def _tool_remove_item(request, caller, args) -> dict:
         )
     repo.delete_item(match["id"])
     bus.publish("item_removed", {"id": match["id"]})
-    return _tool_result({"removed": match})
+    return _tool_result({"removed": _present(match, _shop_names(repo))})
 
 
 def _tool_suggest_from_history(request, caller, args) -> dict:
@@ -350,6 +434,7 @@ def _tool_suggest_from_history(request, caller, args) -> dict:
 _DISPATCH = {
     "add_items": _tool_add_items,
     "get_shopping_list": _tool_get_shopping_list,
+    "list_shops": _tool_list_shops,
     "check_item": _tool_check_item,
     "uncheck_item": _tool_uncheck_item,
     "remove_item": _tool_remove_item,

@@ -29,6 +29,7 @@ from trug.routes.items import router as items_router
 from trug.routes.llm import router as llm_router
 from trug.routes.mcp import router as mcp_router
 from trug.routes.oauth import router as oauth_router
+from trug.routes.shops import router as shops_router
 
 
 def _print_onboarding(settings: Settings) -> None:
@@ -267,6 +268,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(items_router)
     app.include_router(catalog_router)
+    app.include_router(shops_router)
     app.include_router(events_router)
     app.include_router(capture_router)
     app.include_router(authn_router)

@@ -20,6 +20,7 @@ function item(partial: Partial<Item> & { id: string; name: string }): Item {
     created_at: new Date().toISOString(),
     checked_at: new Date().toISOString(),
     sort_key: 0,
+    shop_id: null,
     ...partial,
   };
 }
@@ -29,6 +30,9 @@ function store(checked: Item[]): Store {
   return {
     groups: [],
     checked,
+    allChecked: checked,
+    shops: [],
+    view: null,
     online: true,
     pendingIds: new Set<string>(),
     snapshotAt: null,
@@ -730,7 +734,7 @@ describe('ListView undo priority', () => {
     // Still the cleared basket's, and still the one Undo acts on.
     expect(getByText('Cleared 1 item')).toBeTruthy();
     await fireEvent.click(getByRole('button', { name: 'Undo' }));
-    expect(store.add).toHaveBeenCalledWith('Beer', undefined);
+    expect(store.add).toHaveBeenCalledWith('Beer', undefined, { shopId: null, restore: true });
   });
 
   it('replaces a check-off undo when the basket is then cleared', async () => {
@@ -926,7 +930,7 @@ describe('ListView single-row delete undo', () => {
     const { getByRole } = renderShelf(store);
 
     await fireEvent.click(getByRole('button', { name: 'Edit Pine Kernels' }));
-    await fireEvent.click(getByRole('button', { name: 'Remove' }));
+    await fireEvent.click(getByRole('button', { name: 'Delete' }));
     expect(store.remove).toHaveBeenCalledWith('pk');
     expect(state.groups.flatMap((g) => g.items)).toHaveLength(0);
 
@@ -935,7 +939,7 @@ describe('ListView single-row delete undo', () => {
     await fireEvent.click(getByRole('button', { name: 'Undo' }));
     // By name and note, through the normal add path — the same reversal the
     // swipe performs, which is what revives the stashed catalogue row.
-    expect(store.add).toHaveBeenCalledWith('Pine Kernels', 'the big bag');
+    expect(store.add).toHaveBeenCalledWith('Pine Kernels', 'the big bag', { shopId: null, restore: true });
   });
 
   it('still offers the undo when the store has already dropped the row', async () => {
@@ -951,10 +955,147 @@ describe('ListView single-row delete undo', () => {
     await fireEvent.click(getByRole('button', { name: 'Edit Pine Kernels' }));
     state.groups = [];
     await tick();
-    await fireEvent.click(getByRole('button', { name: 'Remove' }));
+    await fireEvent.click(getByRole('button', { name: 'Delete' }));
 
     expect(store.remove).toHaveBeenCalledWith('pk');
     await fireEvent.click(getByRole('button', { name: 'Undo' }));
-    expect(store.add).toHaveBeenCalledWith('Pine Kernels', 'the big bag');
+    expect(store.add).toHaveBeenCalledWith('Pine Kernels', 'the big bag', { shopId: null, restore: true });
+  });
+});
+
+describe('ListView clearing from a shop view', () => {
+  it('clears every basket, says how many were elsewhere, and undoes each into its own shop', async () => {
+    const honey = item({ id: 'honey', name: 'Honey', shop_id: 'market' });
+    const socks = item({ id: 'socks', name: 'Socks', shop_id: 'boots' });
+    const bread = item({ id: 'bread', name: 'Bread' });
+    const s = {
+      ...store([honey]),
+      allChecked: [honey, socks, bread],
+      view: 'market',
+    } as unknown as Store;
+    const { getByRole, getByText } = render(ListView, {
+      props: { store: s, walkOrder: ['Drinks'], onUpdate: vi.fn() },
+    });
+
+    await fireEvent.click(getByRole('button', { name: 'Clear' }));
+    expect(getByText('Cleared 3 items, 2 elsewhere')).toBeTruthy();
+
+    await fireEvent.click(getByRole('button', { name: 'Undo' }));
+    expect(s.add).toHaveBeenCalledWith('Honey', undefined, { shopId: 'market', restore: true });
+    expect(s.add).toHaveBeenCalledWith('Socks', undefined, { shopId: 'boots', restore: true });
+    expect(s.add).toHaveBeenCalledWith('Bread', undefined, { shopId: null, restore: true });
+  });
+});
+
+describe('ListView empty shop view', () => {
+  it("names the shop rather than calling the whole shelf empty", () => {
+    const s = {
+      ...store([]),
+      shops: [{ id: 'market', name: 'Market' }],
+      view: 'market',
+    } as unknown as Store;
+    const { getByText } = render(ListView, { props: { store: s, walkOrder: ['Drinks'], onUpdate: vi.fn() } });
+    expect(getByText('Nothing for Market yet')).toBeTruthy();
+  });
+});
+
+// Once a household has shops, a left swipe on the shelf asks where to buy the
+// item instead of deleting it (delete lives in the edit sheet, a hold away).
+// With no shops there is nothing to ask, so the swipe still deletes.
+describe('ListView swipe left to pick a shop', () => {
+  const SHOPS = [
+    { id: 'market', name: 'Market' },
+    { id: 'boots', name: 'Boots' },
+  ];
+
+  function shelfWithShops(onUpdate = vi.fn()) {
+    const { store } = movingStore([{ category: 'Drinks', items: [active({ id: 'h', name: 'Honey' })] }]);
+    (store as unknown as { shops: unknown }).shops = SHOPS;
+    return { store, onUpdate, ...render(ListView, { props: { store, walkOrder: ['Drinks'], onUpdate } }) };
+  }
+
+  it('opens a shop picker instead of deleting, and the pick moves the item', async () => {
+    const restore = stubRowWidth(300);
+    const { store, onUpdate, getByText, getByRole } = shelfWithShops();
+
+    await swipe(getByText('Honey'), -200);
+
+    expect(store.remove).not.toHaveBeenCalled();
+    const picker = getByRole('dialog', { name: 'Where to buy Honey?' });
+    await fireEvent.click(picker.querySelector('button[data-shop="market"]') as HTMLElement);
+    expect(onUpdate).toHaveBeenCalledWith('h', { shop_id: 'market' });
+    restore();
+  });
+
+  it('offers Anywhere to take an item back off its shop', async () => {
+    const restore = stubRowWidth(300);
+    const { store } = movingStore([
+      { category: 'Drinks', items: [active({ id: 'h', name: 'Honey', shop_id: 'market' })] },
+    ]);
+    (store as unknown as { shops: unknown }).shops = SHOPS;
+    const onUpdate = vi.fn();
+    const { getByText, getByRole } = render(ListView, { props: { store, walkOrder: ['Drinks'], onUpdate } });
+
+    await swipe(getByText('Honey'), -200);
+    const current = getByRole('button', { name: 'Market', pressed: true });
+    expect(current).toBeTruthy();
+    await fireEvent.click(getByRole('button', { name: 'Anywhere' }));
+    expect(onUpdate).toHaveBeenCalledWith('h', { shop_id: null });
+    restore();
+  });
+
+  it('keeps the sheet open and says so when the move fails', async () => {
+    const restore = stubRowWidth(300);
+    const onUpdate = vi.fn().mockRejectedValue(new Error('offline'));
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { getByText, getByRole } = shelfWithShops(onUpdate);
+
+    await swipe(getByText('Honey'), -200);
+    await fireEvent.click(getByRole('button', { name: 'Boots' }));
+    await tick();
+
+    expect(getByRole('dialog', { name: 'Where to buy Honey?' })).toBeTruthy();
+    expect(getByRole('status').textContent).toMatch(/Couldn’t move/);
+    errors.mockRestore();
+    restore();
+  });
+
+  it('never deletes on a left swipe; with no shops it opens the item instead', async () => {
+    const restore = stubRowWidth(300);
+    const { store } = movingStore([{ category: 'Drinks', items: [active({ id: 'h', name: 'Honey' })] }]);
+    const { getByText, getByRole } = renderShelf(store);
+
+    await swipe(getByText('Honey'), -200);
+
+    expect(store.remove).not.toHaveBeenCalled();
+    expect(getByRole('dialog', { name: 'Edit Honey' })).toBeTruthy();
+    restore();
+  });
+});
+
+describe('ListView moving an item out of the shop you are in', () => {
+  it('says where it went and offers it back', async () => {
+    const restore = stubRowWidth(300);
+    const { store } = movingStore([
+      { category: 'Drinks', items: [active({ id: 'h', name: 'Honey', shop_id: 'boots' })] },
+    ]);
+    Object.assign(store as unknown as object, {
+      shops: [
+        { id: 'market', name: 'Market' },
+        { id: 'boots', name: 'Boots' },
+      ],
+      view: 'boots',
+    });
+    const onUpdate = vi.fn();
+    const { getByText, getByRole } = render(ListView, { props: { store, walkOrder: ['Drinks'], onUpdate } });
+
+    await swipe(getByText('Honey'), -200);
+    await fireEvent.click(getByRole('button', { name: 'Anywhere' }));
+    await tick();
+
+    expect(getByText('Moved Honey to the general list')).toBeTruthy();
+    await fireEvent.click(getByRole('button', { name: 'Undo' }));
+    expect(onUpdate).toHaveBeenLastCalledWith('h', { shop_id: 'boots' });
+    restore();
   });
 });

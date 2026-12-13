@@ -1,4 +1,4 @@
-import type { Item } from './types';
+import type { Item, Shop } from './types';
 
 /**
  * Last-known list snapshot, persisted so the shelf is readable on a cold start
@@ -19,6 +19,8 @@ export const SNAPSHOT_STALE_MS = 60 * 60 * 1000;
 export interface Snapshot {
   /** All active + checked rows at persist time, flattened. */
   items: Item[];
+  /** The household's shops at persist time, so a cold offline start keeps its chips. */
+  shops?: Shop[];
   /** Epoch ms when this snapshot was captured. */
   savedAt: number;
 }
@@ -42,9 +44,9 @@ export function readSnapshot(): Snapshot | null {
   }
 }
 
-export function writeSnapshot(items: Item[], savedAt: number = Date.now()): void {
+export function writeSnapshot(items: Item[], savedAt: number = Date.now(), shops: Shop[] = []): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ items, savedAt } satisfies Snapshot));
+    localStorage.setItem(KEY, JSON.stringify({ items, shops, savedAt } satisfies Snapshot));
   } catch {
     /* quota / private mode — the snapshot is a best-effort cache. */
   }

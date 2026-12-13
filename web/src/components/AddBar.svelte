@@ -19,6 +19,7 @@
     search,
     onAdd,
     onQueryChange,
+    shopName = null,
     // Injected so the mic can be driven by a fake in tests. In the app this is
     // the real wrapper, which reports `supported: false` wherever the browser
     // cannot hear — and the button simply isn't rendered.
@@ -27,6 +28,8 @@
     search: (q: string) => Promise<CatalogEntry[]>;
     onAdd: (name: string) => void;
     onQueryChange?: (q: string) => void;
+    /** The shop being viewed: adds go there, so the bar says so. */
+    shopName?: string | null;
     createSpeech?: (opts: SpeechOptions) => Speech;
   } = $props();
 
@@ -280,7 +283,7 @@
       value={speech.listening ? speech.interim : query}
       oninput={onInput}
       onkeydown={onKeydown}
-      placeholder={speech.listening ? 'Listening…' : 'Add an item…'}
+      placeholder={speech.listening ? 'Listening…' : shopName ? `Add to ${shopName}…` : 'Add an item…'}
       aria-label="Add an item"
       role="combobox"
       aria-expanded={suggestions.length > 0}

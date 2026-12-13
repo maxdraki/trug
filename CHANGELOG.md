@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-13
+
+### Added
+
+- **Shops.** A shopping list is rarely just the supermarket. Set up the other places you go
+  (the farmers' market, the chemist, the hardware shop) in Settings → Shops, then switch between
+  them with the row of chips under the header. A shop's view shows only what you want from
+  there, in the usual aisle order. All still shows everything, with the shop named on the row,
+  so you can always tell whether something is on *a* list. Households without shops won't see
+  any of this.
+- **Items remember their shop.** Put sourdough in Market once and next time anyone adds it, by
+  typing, the ring or an assistant, it goes straight there. New things land in the general list
+  until someone decides otherwise.
+- **Swipe left to choose a shop.** Swipe an item left and pick where to buy it. In a shop's view
+  the add bar says where new things go ("Add to Market…"), and if you leave the app for a few
+  hours it comes back to All, so nobody opens it next week wondering where the list went.
+- **Assistants know about shops.** The MCP server has a new `list_shops` tool, and
+  `get_shopping_list` and `add_items` take a shop by name, so "what do I need from the market?"
+  has an answer.
+
+### Changed
+
+- **Swiping left no longer deletes.** It was far too easy to bin something you meant to put in
+  the basket. To delete, hold the item (or tap its pencil) and choose Delete. Without shops, a
+  left swipe opens the item.
+- **The pencil is a touch bigger and darker**, now that it's the obvious way in.
+- **Clearing the basket from a shop's view still clears every basket**, and the undo note says
+  how many came from elsewhere. Undo puts each one back in its own shop.
+- Only people can add, rename or delete shops. The ring and assistant tokens can see them and
+  tag items, nothing more.
+
+### Security
+
+- **Dependency updates.** `pyasn1` (used for passkey sign-in) fixes four denial-of-service
+  advisories, and the web build tooling picks up fixes for `cross-spawn`, `terser`,
+  `serialize-javascript`, `brace-expansion`, `glob` and `minimatch`. Routine updates to Svelte,
+  Vite and the CI actions come along too. `vite-plugin-pwa` 2.0 needs Node 20.19 or later to
+  build the web app; the Docker image is unaffected.
+
 ## [0.5.1] - 2026-12-13
 
 ### Security
@@ -414,7 +453,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Single-container deployment via Docker, Docker Compose, and Railway, with a
   multi-arch (`amd64` + `arm64`) image published to GHCR on tagged releases.
 
-[Unreleased]: https://github.com/maxdraki/trug/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/maxdraki/trug/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/maxdraki/trug/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/maxdraki/trug/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/maxdraki/trug/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/maxdraki/trug/compare/v0.4.1...v0.4.2

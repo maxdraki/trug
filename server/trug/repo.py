@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS items (
     added_by TEXT,
     created_at TEXT NOT NULL,
     checked_at TEXT,
-    sort_key REAL
+    sort_key REAL,
+    shop_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS catalog (
@@ -32,7 +33,15 @@ CREATE TABLE IF NOT EXISTS catalog (
     category TEXT,
     times_added INTEGER NOT NULL DEFAULT 0,
     last_added TEXT,
-    retired_at TEXT
+    retired_at TEXT,
+    shop_id TEXT
+);
+
+CREATE TABLE IF NOT EXISTS shops (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    name_key TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
 );
 """
 
@@ -57,7 +66,34 @@ STASH_WINDOW_SECONDS = 3600
 _ITEM_COLUMNS = (
     "id", "name", "note", "icon", "category",
     "status", "source", "added_by", "created_at", "checked_at", "sort_key",
+    "shop_id",
 )
+
+# "No shop_id was passed" — distinct from an explicit ``None``, which means
+# "this is a general item". See add_item's tri-state.
+_UNSET = object()
+
+
+# A shop's name is a chip label, not a description: long enough for "Farmers'
+# market" or "Garden centre", short enough that one chip never fills the row.
+SHOP_NAME_MAX = 32
+
+
+class ShopNameTaken(ValueError):
+    """Another shop already has this name, ignoring case and spacing."""
+
+
+class UnknownShop(LookupError):
+    """A shop id that names no shop (deleted, or never existed)."""
+
+
+def shop_key(name: str) -> str:
+    """The uniqueness key for a shop name: casefolded, whitespace collapsed.
+
+    Deliberately NOT ``normalise()``: that folds plurals onto catalogue keys, so
+    "Boots" would become "boot" the day someone buys a boot. A shop name is a
+    proper noun, not a grocery."""
+    return " ".join(name.split()).casefold()
 
 
 def _now() -> str:
@@ -137,6 +173,7 @@ class Repository:
                 )
             self._conn.commit()
         self._migrate_catalog_retired_at()
+        self._migrate_shop_columns()
         self._tidy_existing_names()
         self._collapse_duplicates()
         self._migrate_nut_icon()
@@ -160,6 +197,22 @@ class Repository:
             if "retired_at" not in cols:
                 self._conn.execute("ALTER TABLE catalog ADD COLUMN retired_at TEXT")
                 self._conn.commit()
+
+    def _migrate_shop_columns(self) -> None:
+        """Add items.shop_id and catalog.shop_id to DBs from before shops.
+
+        NULL — "a general item, nothing remembered" — is the truth for every
+        existing row. Same shape and idempotence as _migrate_catalog_retired_at;
+        must run before anything reads items through _row_to_item."""
+        with self._lock:
+            for table in ("items", "catalog"):
+                cols = {
+                    row["name"]
+                    for row in self._conn.execute(f"PRAGMA table_info({table})")
+                }
+                if "shop_id" not in cols:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN shop_id TEXT")
+            self._conn.commit()
 
     def _builtin(self, name_norm: str) -> tuple[str, str] | None:
         """Tier 0 for ``name_norm``: ``(icon_slug, category)`` or ``None``.
@@ -348,7 +401,21 @@ class Repository:
         note: str | None,
         source: str,
         added_by: str | None,
+        shop_id: object = _UNSET,
+        remember: bool = True,
     ) -> tuple[dict, bool]:
+        """Add ``name``, merging into an active row or reviving a checked one.
+
+        ``shop_id`` is tri-state. Absent (``_UNSET``) applies the sticky rule:
+        a brand-new row takes the catalogue's remembered shop, an existing row
+        keeps the shop it has. ``None`` makes the item general; an id puts it in
+        that shop, moving an active row if need be. An explicit choice is
+        remembered on the catalogue unless ``remember`` is False, which is how
+        undo restores an item's shop without it counting as a new decision.
+
+        An id naming no shop (deleted while a queued add waited offline) is
+        treated as absent, never an error: a rejected add would wedge the
+        client's offline queue behind it."""
         name_norm = normalise(name, self.known_norms())
         # Cosmetic tidy for the stored/display name; dedup still keys off
         # name_norm (unchanged), so "bbq" and "Bbq" remain the same item.
@@ -361,6 +428,9 @@ class Repository:
                 ).fetchone()
                 if existing is not None:
                     return self._row_to_item(existing), False
+            if isinstance(shop_id, str) and not self._shop_exists(shop_id):
+                shop_id = _UNSET
+            explicit = shop_id is not _UNSET
 
             # Dedup: an active item sharing name_norm absorbs any new note.
             active = self._conn.execute(
@@ -375,6 +445,8 @@ class Repository:
                     )
                 # Dedup returns an existing item; only a genuine insert
                 # bumps the catalog.
+                if explicit:
+                    self._set_item_shop(active["id"], name_norm, shop_id, remember)
                 self._conn.commit()
                 row = self._conn.execute(
                     "SELECT * FROM items WHERE id = ?", (active["id"],)
@@ -402,6 +474,8 @@ class Repository:
                     "sort_key = ? WHERE id = ?",
                     (_merge_notes(checked["note"], note), _epoch(_now()), checked["id"]),
                 )
+                if explicit:
+                    self._set_item_shop(checked["id"], name_norm, shop_id, remember)
                 self._conn.commit()
                 row = self._conn.execute(
                     "SELECT * FROM items WHERE id = ?", (checked["id"],)
@@ -422,25 +496,53 @@ class Repository:
                     (builtin[0], builtin[1], name_norm),
                 )
             cat = self._conn.execute(
-                "SELECT icon, category FROM catalog WHERE name_norm = ?",
+                "SELECT icon, category, shop_id FROM catalog WHERE name_norm = ?",
                 (name_norm,),
             ).fetchone()
             icon = cat["icon"] if cat is not None else None
             category = cat["category"] if cat is not None else None
+            remembered = cat["shop_id"]  # _bump_catalog above ensured the row
             now = _now()
             self._conn.execute(
                 "INSERT INTO items "
                 "(id, name, name_norm, note, icon, category, status, "
-                "source, added_by, created_at, checked_at, sort_key) "
-                "VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, NULL, ?)",
+                "source, added_by, created_at, checked_at, sort_key, shop_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, NULL, ?, ?)",
                 (new_id, display, name_norm, note, icon, category,
-                 source, added_by, now, _epoch(now)),
+                 source, added_by, now, _epoch(now),
+                 shop_id if explicit else remembered),
             )
+            if explicit and remember:
+                self._remember_shop(name_norm, shop_id)
             self._conn.commit()
             row = self._conn.execute(
                 "SELECT * FROM items WHERE id = ?", (new_id,)
             ).fetchone()
             return self._row_to_item(row), True
+
+    def _shop_exists(self, shop_id: str) -> bool:
+        """Caller holds the lock."""
+        return self._conn.execute(
+            "SELECT 1 FROM shops WHERE id = ?", (shop_id,)
+        ).fetchone() is not None
+
+    def _remember_shop(self, name_norm: str, shop_id: str | None) -> None:
+        """Write the sticky memory for a name. Caller holds the lock and commits.
+        A name with no catalogue row (forgotten) has nothing to remember on."""
+        self._conn.execute(
+            "UPDATE catalog SET shop_id = ? WHERE name_norm = ?",
+            (shop_id, name_norm),
+        )
+
+    def _set_item_shop(
+        self, item_id: str, name_norm: str, shop_id: str | None, remember: bool
+    ) -> None:
+        """Caller holds the lock and commits."""
+        self._conn.execute(
+            "UPDATE items SET shop_id = ? WHERE id = ?", (shop_id, item_id)
+        )
+        if remember:
+            self._remember_shop(name_norm, shop_id)
 
     def _bump_catalog(self, name_norm: str, display_name: str) -> None:
         """Count an add against the catalogue, REVIVING a stashed row if this
@@ -510,7 +612,10 @@ class Repository:
         return self.update_item(item_id, status=status)
 
     def update_item(self, item_id: str, **fields) -> dict | None:
-        allowed = {"name", "note", "icon", "category", "status", "sort_key"}
+        """Patch an item. ``shop_id`` is a person's explicit choice, so it is
+        also remembered on the catalogue (``None`` clears the memory), in the
+        same commit. An id naming no shop raises UnknownShop, changing nothing."""
+        allowed = {"name", "note", "icon", "category", "status", "sort_key", "shop_id"}
         updates = {k: v for k, v in fields.items() if k in allowed}
         if not updates:
             return self.get_item(item_id)
@@ -520,9 +625,17 @@ class Repository:
         assignments = ", ".join(f"{k} = ?" for k in updates)
         values = list(updates.values()) + [item_id]
         with self._lock:
+            shop_id = updates.get("shop_id")
+            if shop_id is not None and not self._shop_exists(shop_id):
+                raise UnknownShop(shop_id)
             cur = self._conn.execute(
                 f"UPDATE items SET {assignments} WHERE id = ?", values
             )
+            if cur.rowcount and "shop_id" in updates:
+                norm = self._conn.execute(
+                    "SELECT name_norm FROM items WHERE id = ?", (item_id,)
+                ).fetchone()["name_norm"]
+                self._remember_shop(norm, shop_id)
             self._conn.commit()
             if cur.rowcount == 0:
                 return None
@@ -622,6 +735,86 @@ class Repository:
             bucket = "checked" if item["status"] == "checked" else "active"
             result[bucket].append(item)
         return result
+
+    # --- shops ---------------------------------------------------------
+
+    def list_shops(self) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, name FROM shops ORDER BY created_at, id"
+            ).fetchall()
+        return [{"id": r["id"], "name": r["name"]} for r in rows]
+
+    def shop_by_name(self, name: str) -> dict | None:
+        """The shop called ``name``, ignoring case and spacing, or None."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT id, name FROM shops WHERE name_key = ?", (shop_key(name),)
+            ).fetchone()
+        return {"id": row["id"], "name": row["name"]} if row is not None else None
+
+    def _shop_key_taken(self, key: str, except_id: str | None = None) -> bool:
+        """Caller holds the lock."""
+        row = self._conn.execute(
+            "SELECT id FROM shops WHERE name_key = ?", (key,)
+        ).fetchone()
+        return row is not None and row["id"] != except_id
+
+    @staticmethod
+    def _clean_shop_name(name: str) -> tuple[str, str]:
+        display = " ".join(name.split())
+        if not display:
+            raise ValueError("A shop needs a name")
+        if len(display) > SHOP_NAME_MAX:
+            raise ValueError(f"Keep a shop's name to {SHOP_NAME_MAX} characters")
+        return display, shop_key(display)
+
+    def create_shop(self, name: str) -> dict:
+        """Raises ValueError for a blank name, ShopNameTaken for a duplicate."""
+        display, key = self._clean_shop_name(name)
+        shop_id = str(uuid6.uuid7())
+        with self._lock:
+            if self._shop_key_taken(key):
+                raise ShopNameTaken(display)
+            self._conn.execute(
+                "INSERT INTO shops (id, name, name_key, created_at) VALUES (?, ?, ?, ?)",
+                (shop_id, display, key, _now()),
+            )
+            self._conn.commit()
+        return {"id": shop_id, "name": display}
+
+    def rename_shop(self, shop_id: str, name: str) -> dict | None:
+        """None if there is no such shop. A case-only rename of itself is fine."""
+        display, key = self._clean_shop_name(name)
+        with self._lock:
+            if not self._shop_exists(shop_id):
+                return None
+            if self._shop_key_taken(key, except_id=shop_id):
+                raise ShopNameTaken(display)
+            self._conn.execute(
+                "UPDATE shops SET name = ?, name_key = ? WHERE id = ?",
+                (display, key, shop_id),
+            )
+            self._conn.commit()
+        return {"id": shop_id, "name": display}
+
+    def delete_shop(self, shop_id: str) -> int | None:
+        """Delete a shop, untagging its items and every catalogue row that
+        remembers it, stashed ones included, or an undo inside the stash window
+        would revive memory of a shop that no longer exists. One commit.
+        Returns how many items were untagged, or None if there was no such shop."""
+        with self._lock:
+            if not self._shop_exists(shop_id):
+                return None
+            cur = self._conn.execute(
+                "UPDATE items SET shop_id = NULL WHERE shop_id = ?", (shop_id,)
+            )
+            self._conn.execute(
+                "UPDATE catalog SET shop_id = NULL WHERE shop_id = ?", (shop_id,)
+            )
+            self._conn.execute("DELETE FROM shops WHERE id = ?", (shop_id,))
+            self._conn.commit()
+            return cur.rowcount
 
     # --- catalog -------------------------------------------------------
 

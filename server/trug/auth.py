@@ -84,6 +84,14 @@ def principal(request: Request) -> Principal:
     raise HTTPException(status_code=401, detail="Missing bearer token", headers={"WWW-Authenticate": "Bearer"})
 
 
+def person_only(principal: Principal = Depends(principal)) -> Principal:
+    """A person, not a machine token. Household management (shops) is a human
+    decision; the ring and MCP tokens may read and tag, but not reshape it."""
+    if principal.source in _MACHINE_SOURCES.values():
+        raise HTTPException(status_code=403, detail="Only a person can do this")
+    return principal
+
+
 def ring_only(principal: Principal = Depends(principal)) -> Principal:
     if principal.source != "ring":
         raise HTTPException(status_code=403, detail="Ring-only endpoint")

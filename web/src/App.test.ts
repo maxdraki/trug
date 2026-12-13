@@ -63,6 +63,11 @@ function makeStore() {
   return {
     groups: [] as unknown[],
     checked: [] as unknown[],
+    allChecked: [] as unknown[],
+    allActive: [] as unknown[],
+    shops: [] as unknown[],
+    view: null,
+    setView: vi.fn(),
     online: true,
     pendingIds: new Set<string>(),
     snapshotAt: null,
@@ -225,6 +230,16 @@ describe('App recents tray recovery', () => {
     ) as unknown as typeof fetch;
   });
 
+  it('hides the frequently-added tray in a shop view', async () => {
+    // One tap there would move a supermarket staple into that shop for good;
+    // the tray comes back once per-shop pills exist.
+    (storeMock as { view: string | null }).view = 'market';
+    storeMock.shops = [{ id: 'market', name: 'Market' }];
+    render(App);
+    await waitFor(() => expect(connectEvents).toHaveBeenCalled());
+    expect(apiTop).not.toHaveBeenCalled();
+  });
+
   it('refetches the catalogue on the FIRST stream connect, so a failed mount fetch recovers', async () => {
     // Launched with no signal: the tray's mount fetch fails and the tray is
     // blank. The first connect is precisely the moment the network arrived —
@@ -289,6 +304,16 @@ describe('App recents tray recovery', () => {
     // …and the window does not go on bumping after it has closed.
     await vi.advanceTimersByTimeAsync(5000);
     expect(apiTop).toHaveBeenCalledTimes(2);
+  });
+
+  it('names the shop when a ring add lands in one you are not viewing', async () => {
+    storeMock.shops = [{ id: 'm', name: 'Market' }];
+    await shellUp();
+    const onEvent = streamEvents();
+    onEvent('item_added', { id: 'h', name: 'Honey', source: 'ring', shop_id: 'm' });
+    onEvent('item_added', { id: 'l', name: 'Lemon', source: 'ring', shop_id: null });
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(screen.getByText('🪄 from the ring: Honey (Market), Lemon')).toBeTruthy();
   });
 
   it('costs nothing at all to check things off', async () => {

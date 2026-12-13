@@ -21,6 +21,7 @@ function item(partial: Partial<Item> & { id: string; name: string }): Item {
     created_at: '2026-08-05T00:00:00Z',
     checked_at: null,
     sort_key: 0,
+    shop_id: null,
     ...partial,
   };
 }
