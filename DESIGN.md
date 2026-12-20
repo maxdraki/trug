@@ -52,7 +52,8 @@ The signature mark is a stroke-drawn garden basket with a check cutting across t
 ## Iconography
 
 - **Tabler Icons** line icons, 2px stroke, `currentColor`, on a 24px grid. Item chip glyphs follow the accent scope above — accent on active rows, monochrome ink once checked. Non-shopping chrome icons (gear, pencil, ✕, ring wand) stay ink.
-- Items resolve icons from a small shared vocabulary (~60–100 slugs, e.g. `milk`, `bread`, `egg`, `carrot`, `fish`, `paw`): many-to-one mapping is intentional — coherence over uniqueness.
+- Items resolve icons from a small shared vocabulary (~100 slugs, e.g. `milk`, `bread`, `egg`, `carrot`, `fish`, `paw`): many-to-one mapping is intentional — coherence over uniqueness.
+- **Trug's own icons.** Where Tabler has no glyph for an everyday grocery (onion, tomato, tin, jar, …) Trug draws one to Tabler's rules — 24px grid, 2px stroke, round caps and joins, paths inside a 3–21 live area — and keeps it in `web/scripts/custom-icons.json`. They must read at 18px in a 34px chip beside real Tabler icons; detail that fuses at that size is cut. Reference images from other sets are for study only: every path is redrawn, never traced or copied.
 - Unknown items get a lavender monogram chip (first letter) — an intentional fallback, not a missing image.
 - Aisle labels carry a small matching line icon (accent). The trug logo (see **Logo**) is the signature mark: header, token gate, and empty shelf. The checked pile ("In the basket") keeps the Tabler basket line icon at accent.
 - Emoji never appear in UI chrome; at most one 🪄 inside toast prose.

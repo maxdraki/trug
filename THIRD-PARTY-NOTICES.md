@@ -59,6 +59,9 @@ section below.
 - Upstream project: https://github.com/tabler/tabler-icons
 - License: MIT
 
+The grocery icons in `web/scripts/custom-icons.json` are Trug's own work, drawn in
+Tabler's style, and are covered by Trug's licence, not this notice.
+
 ```
 MIT License
 
