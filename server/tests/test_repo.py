@@ -304,7 +304,7 @@ def test_tier0_substring_and_plural_on_add(repo):
     plural, _ = repo.add_item(None, "Bananas", None, "pwa", "alice")
     assert plural["icon"] == "banana" and plural["category"] == "Fruit & Veg"
     sub, _ = repo.add_item(None, "cherry tomatoes", None, "pwa", "alice")
-    assert sub["icon"] == "apple" and sub["category"] == "Fruit & Veg"
+    assert sub["icon"] == "tomato" and sub["category"] == "Fruit & Veg"
 
 
 def test_tier0_unknown_name_leaves_icon_none(repo):
@@ -536,17 +536,17 @@ def test_migration_fixes_coconut_milk_from_apple_to_tin(tmp_path):
     dbfile = _make_coconut_apple_db(tmp_path)
     repo = Repository(str(dbfile))
     entry = repo.catalog_entry("coconut milk")
-    assert (entry["icon"], entry["category"]) == ("soup", "Cupboard")
+    assert (entry["icon"], entry["category"]) == ("tin", "Cupboard")
     active = repo.list_items()["active"]
     item = next(i for i in active if i["name"] == "Coconut Milk")
-    assert (item["icon"], item["category"]) == ("soup", "Cupboard")
+    assert (item["icon"], item["category"]) == ("tin", "Cupboard")
 
 
 def test_migration_coconut_milk_icon_is_idempotent(tmp_path):
     dbfile = _make_coconut_apple_db(tmp_path)
     Repository(str(dbfile))
     repo2 = Repository(str(dbfile))
-    assert repo2.catalog_entry("coconut milk")["icon"] == "soup"
+    assert repo2.catalog_entry("coconut milk")["icon"] == "tin"
 
 
 def _make_unfiled_db(tmp_path, name="unfiled.db"):

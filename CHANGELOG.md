@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-20
+
+### Added
+
+- 28 new icons for everyday groceries that had been borrowing a stand-in: onion, tomato,
+  broccoli, potato, garlic, beetroot, leek, corn, peas, pumpkin, cucumber, aubergine, cabbage,
+  strawberry, pineapple, pear, bacon, prawn, butter, yoghurt, tin, jar, crisps, carton, can,
+  chips, croissant and soap.
+- Melon, burgers, noodles, cereal and matches now use a closer icon too.
+
+### Changed
+
+- Items already on your list pick up the new icons the next time the server starts.
+- "Green onions" are filed with spring onions.
+- Butter beans, pearl barley, pickled onions, tomato soup and a few others are no longer filed by
+  a word they happen to contain.
+
 ## [0.6.0] - 2026-12-13
 
 ### Added
@@ -443,7 +460,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Single-container deployment via Docker, Docker Compose, and Railway, with a
   multi-arch (`amd64` + `arm64`) image published to GHCR on tagged releases.
 
-[Unreleased]: https://github.com/maxdraki/trug/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/maxdraki/trug/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/maxdraki/trug/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/maxdraki/trug/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/maxdraki/trug/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/maxdraki/trug/compare/v0.4.2...v0.5.0

@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from trug.categories import DEFAULT_WALK_ORDER
-from trug.icons import BUILTIN, ICON_VOCABULARY, lookup
+from trug.icons import BUILTIN, ICON_VOCABULARY, SUPERSEDED_ICONS, lookup
 from trug.repo import Repository
 
 CLIENT_ICONS_TS = Path(__file__).resolve().parents[2] / "web" / "src" / "lib" / "icons.ts"
@@ -109,8 +109,8 @@ def test_coconut_milk_is_a_tin_not_a_fruit():
     # The longest-key rule would resolve "coconut milk" to the coconut->apple
     # fruit fallback; the explicit entries put the tinned products in Cupboard
     # with the canned-goods icon instead.
-    assert lookup("coconut milk") == ("soup", "Cupboard")
-    assert lookup("coconut cream") == ("soup", "Cupboard")
+    assert lookup("coconut milk") == ("tin", "Cupboard")
+    assert lookup("coconut cream") == ("tin", "Cupboard")
 
 
 def test_lookup_min_length_miss():
@@ -203,9 +203,9 @@ def test_seed_spices_beat_their_ambient_namesakes():
 def test_flavour_modifiers_do_not_outrank_the_product():
     # The longest-key rule lets a long flavour word beat a shorter head noun.
     # These are the everyday UK list entries where that misfiles the item.
-    assert lookup("vanilla yogurt") == ("milk", "Dairy & Eggs")
-    assert lookup("vanilla yoghurt") == ("milk", "Dairy & Eggs")
-    assert lookup("vanilla yogurts") == ("milk", "Dairy & Eggs")
+    assert lookup("vanilla yogurt") == ("yoghurt", "Dairy & Eggs")
+    assert lookup("vanilla yoghurt") == ("yoghurt", "Dairy & Eggs")
+    assert lookup("vanilla yogurts") == ("yoghurt", "Dairy & Eggs")
     assert lookup("cinnamon swirl")[1] == "Bakery"
     assert lookup("cinnamon buns")[1] == "Bakery"
     assert lookup("cinnamon rolls")[1] == "Bakery"
@@ -520,7 +520,7 @@ def test_transatlantic_keys_do_not_hijack_their_namesakes():
     assert lookup("sponges")[1] == "Household"
     # "soap" (bottle) is the hand soap; the sink stuff is the spray.
     assert lookup("dish soap") == lookup("washing up liquid")
-    assert lookup("hand soap") == ("bottle", "Household")
+    assert lookup("hand soap") == ("soap-pump", "Household")
     # Bare "soda" is deliberately not a key: it lives inside all three of these.
     assert lookup("baking soda")[1] == "Cupboard"
     assert lookup("soda bread")[1] == "Bakery"
@@ -808,3 +808,154 @@ def test_backfill_leaves_a_filed_household_row_where_the_owner_put_it(tmp_path):
         "SELECT icon, category FROM catalog WHERE name_norm = 'nasal spray'"
     ).fetchone()
     assert (cat["icon"], cat["category"]) == ("spray", "Medicines")
+
+
+# Trug's own line icons, drawn where Tabler has no glyph (web/scripts/
+# custom-icons.json). Each covers a family of names that used to borrow a
+# stand-in: an onion is not a pot plant and a tomato is not an apple.
+CUSTOM_ICON_FAMILIES = {
+    "onion": ["onion", "shallot", "red onion"],
+    "tomato": ["tomato", "cherry tomatoes"],
+    "broccoli": ["broccoli", "cauliflower"],
+    "potato": ["potato", "sweet potato", "potatoes"],
+    "garlic": ["garlic"],
+    "beetroot": ["beetroot", "beet", "turnip", "swede", "rutabaga", "radish"],
+    "leek": ["leek", "spring onion", "scallion", "celery", "asparagus", "rhubarb"],
+    "corn": ["sweetcorn", "corn"],
+    "peas": ["peas", "green bean"],
+    "pumpkin": ["pumpkin", "butternut squash"],
+    "cucumber": ["cucumber", "courgette", "zucchini", "gherkin", "pickle"],
+    "aubergine": ["aubergine", "eggplant"],
+    "cabbage": ["cabbage", "lettuce", "brussels sprout", "kale"],
+    "strawberry": ["strawberry", "strawberries", "raspberry"],
+    "pineapple": ["pineapple"],
+    "pear": ["pear"],
+    "bacon": ["bacon", "gammon", "prosciutto"],
+    "prawn": ["prawn", "shrimp", "crab", "lobster"],
+    "butter": ["butter", "margarine", "spread"],
+    "yoghurt": ["yoghurt", "yogurt", "vanilla yoghurt", "creme fraiche", "soured cream", "custard"],
+    "tin": ["beans", "baked beans", "kidney bean", "chickpeas", "lentil", "tin",
+            "tinned tomato", "chopped tomato", "coconut milk", "coconut cream"],
+    "jar": ["jam", "strawberry jam", "marmalade", "honey", "peanut butter", "pesto",
+            "chutney", "pasta sauce", "curry sauce", "olive"],
+    "crisps": ["crisps", "crisp", "potato chips", "popcorn"],
+    "carton": ["juice", "orange juice", "apple juice", "smoothie"],
+    "can": ["cola", "coke", "fizzy drink", "soft drink", "energy drink", "tonic",
+            "tonic water", "lemonade"],
+    "fries": ["chips", "oven chips", "frozen chips", "fries"],
+    "croissant": ["croissant", "pain au chocolat", "pastry"],
+    "soap-pump": ["soap", "hand soap", "shampoo", "conditioner", "shower gel",
+                  "body wash", "moisturiser", "hand cream", "hand sanitiser"],
+}
+
+# Tabler glyphs the map had not been using.
+TABLER_SWAPS = {
+    "melon": ["melon", "watermelon"],
+    "burger": ["burger"],
+    "bowl-chopsticks": ["noodle", "ramen"],
+    "bowl-spoon": ["cereal", "porridge", "oats", "cornflakes", "muesli", "granola"],
+    "matchstick": ["matches"],
+}
+
+
+@pytest.mark.parametrize(
+    ("slug", "name"),
+    [
+        (slug, name)
+        for families in (CUSTOM_ICON_FAMILIES, TABLER_SWAPS)
+        for slug, names in families.items()
+        for name in names
+    ],
+)
+def test_grocery_families_resolve_to_their_own_icon(slug, name):
+    found = lookup(name)
+    assert found is not None, name
+    assert found[0] == slug, f"{name!r} -> {found[0]!r}, wanted {slug!r}"
+
+
+def test_new_icons_keep_their_aisles():
+    # Only the glyph changed: nothing here should have moved shelf.
+    assert lookup("onion") == ("onion", "Fruit & Veg")
+    assert lookup("gherkin") == ("cucumber", "Cupboard")
+    assert lookup("peanut butter") == ("jar", "Cupboard")
+    assert lookup("butter") == ("butter", "Dairy & Eggs")
+    assert lookup("chips") == ("fries", "Frozen")
+    assert lookup("hand sanitiser") == ("soap-pump", "Medicines")
+    assert lookup("croissant") == ("croissant", "Bakery")
+    assert lookup("cola") == ("can", "Drinks")
+
+
+def test_live_items_on_an_old_stand_in_icon_pick_up_the_new_one(tmp_path):
+    # Icons are stamped at insert. A household that added "Onions" before the
+    # map had an onion is still looking at a pot plant, and nothing re-runs the
+    # lookup for a row that already carries an icon.
+    db = tmp_path / "trug.db"
+    repo = Repository(db)
+    rows = [
+        ("a", "Onions", "onions", "plant", "Fruit & Veg"),
+        ("b", "Butter", "butter", "milk", "Dairy & Eggs"),
+        # Filed by hand under another aisle: the icon follows, the aisle stays.
+        ("c", "Baked beans", "baked beans", "soup", "Frozen"),
+        # Not a name the map knows, so its icon is somebody else's choice.
+        ("d", "Mystery plant", "mystery plant", "plant", "Other"),
+        # Already current.
+        ("e", "Milk", "milk", "milk", "Dairy & Eggs"),
+        # A legacy emoji is a deliberate, older kind of value: left alone.
+        ("f", "Tomatoes", "tomatoes", "\N{TOMATO}", "Fruit & Veg"),
+    ]
+    for id_, name, norm, icon, category in rows:
+        repo._conn.execute(
+            "INSERT INTO items (id, name, name_norm, status, created_at, icon, category) "
+            "VALUES (?, ?, ?, 'active', '2026-01-01T00:00:00+00:00', ?, ?)",
+            (id_, name, norm, icon, category),
+        )
+    repo._conn.commit()
+    repo._conn.close()
+
+    reopened = Repository(db)
+    got = {
+        row["id"]: (row["icon"], row["category"])
+        for row in reopened._conn.execute("SELECT id, icon, category FROM items")
+    }
+    assert got == {
+        "a": ("onion", "Fruit & Veg"),
+        "b": ("butter", "Dairy & Eggs"),
+        "c": ("tin", "Frozen"),
+        "d": ("plant", "Other"),
+        "e": ("milk", "Dairy & Eggs"),
+        "f": ("\N{TOMATO}", "Fruit & Veg"),
+    }
+    reopened._conn.close()
+
+    # Idempotent: a third boot writes nothing.
+    again = Repository(db)
+    before = again._conn.total_changes
+    again._refresh_builtin_item_icons()
+    assert again._conn.total_changes == before
+
+
+def test_names_that_merely_contain_a_new_key_are_not_hijacked():
+    # The substring fallback picks the longest key inside a name. Once "butter"
+    # and "pear" have glyphs of their own, a wrong hit stops being a vague
+    # stand-in and becomes a plainly wrong picture.
+    assert lookup("butter beans") == ("tin", "Cupboard")
+    assert lookup("pearl barley") == ("bowl", "Cupboard")
+    assert lookup("tomato soup") == ("soup", "Cupboard")
+    assert lookup("pickled onions") == ("jar", "Cupboard")
+    assert lookup("jelly beans") == ("candy", "Cupboard")
+    assert lookup("runner beans") == ("peas", "Fruit & Veg")
+    assert lookup("buttermilk") == ("milk", "Dairy & Eggs")
+    assert lookup("fabric conditioner") == ("wash-machine", "Household")
+    assert lookup("honey roast ham") == ("meat", "Meat & Fish")
+    assert lookup("cornish pasty") == ("cake", "Bakery")
+    # ...and the names the new keys are FOR still land on them.
+    assert lookup("olive oil")[0] == "bottle"
+    assert lookup("tonic water")[0] == "can"
+    assert lookup("peanut butter")[0] == "jar"
+
+
+def test_no_icon_the_map_ever_used_has_left_the_vocabulary():
+    # A slug that drops out of BUILTIN drops out of the generated client map,
+    # and any row still carrying it (an LLM pick, say) falls back to a monogram.
+    retired = {old for olds in SUPERSEDED_ICONS.values() for old in olds}
+    assert retired <= set(ICON_VOCABULARY), sorted(retired - set(ICON_VOCABULARY))

@@ -6,6 +6,7 @@ from pathlib import Path
 import uuid6
 
 from trug.categories import DEFAULT_WALK_ORDER, resolve_category
+from trug.icons import SUPERSEDED_ICONS
 from trug.icons import lookup as icon_lookup
 from trug.normalise import normalise, tidy_name
 
@@ -179,6 +180,7 @@ class Repository:
         self._migrate_nut_icon()
         self._migrate_coconut_milk_icon()
         self._migrate_builtin_map_refile()
+        self._refresh_builtin_item_icons()
 
     def _migrate_catalog_retired_at(self) -> None:
         """Add catalog.retired_at to DBs created before the stash existed.
@@ -283,6 +285,44 @@ class Repository:
                 self._conn.execute(
                     "UPDATE catalog SET icon = ?, category = ? WHERE name_norm = ?",
                     (builtin[0], builtin[1], row["name_norm"]),
+                )
+            self._conn.commit()
+
+    def _refresh_builtin_item_icons(self) -> None:
+        """Boot-time refresh: move live items off an icon the built-in map used
+        to give their name and onto the one it gives now.
+
+        The map grows glyphs over time ("onion" was a pot plant until Trug had
+        an onion), but an item's icon is stamped once at insert and
+        ``_migrate_builtin_map_refile`` deliberately leaves any item that
+        already has one. Without this a household keeps the stand-in on every
+        row already on the list, next to the new glyph on rows added since.
+
+        A row is rewritten only when the map can place its name AND the stored
+        icon is one of the stand-ins the map's current icon replaced
+        (``SUPERSEDED_ICONS``). Provenance is not recorded, so an LLM pick that
+        happens to equal the old stand-in moves too — which is the right result,
+        since tier 0 is authoritative for names it knows. A legacy emoji, any
+        other icon, and every name the map cannot place are left alone. Only the
+        icon moves: the category may be a human's filing. Idempotent: once
+        rewritten, the stored icon equals the map's and is skipped.
+        """
+        superseded = {old for olds in SUPERSEDED_ICONS.values() for old in olds}
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, name_norm, icon FROM items WHERE icon IS NOT NULL"
+            ).fetchall()
+            for row in rows:
+                if row["icon"] not in superseded:
+                    continue
+                builtin = icon_lookup(row["name_norm"])
+                if builtin is None or builtin[0] == row["icon"]:
+                    continue
+                if row["icon"] not in SUPERSEDED_ICONS.get(builtin[0], ()):
+                    continue
+                self._conn.execute(
+                    "UPDATE items SET icon = ? WHERE id = ?",
+                    (builtin[0], row["id"]),
                 )
             self._conn.commit()
 
