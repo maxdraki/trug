@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2027-01-01
+
+### Security
+
+- Dependency updates for the web build and test tools, which clear the open security advisories in
+  `glob`, `minimatch`, `parse5` and `semver`. Nothing about how Trug works changes.
+- Running the web tests yourself now needs Node 22.12 or later. The Docker image is unaffected.
+
 ## [0.7.0] - 2026-12-20
 
 ### Added
@@ -460,7 +468,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Single-container deployment via Docker, Docker Compose, and Railway, with a
   multi-arch (`amd64` + `arm64`) image published to GHCR on tagged releases.
 
-[Unreleased]: https://github.com/maxdraki/trug/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/maxdraki/trug/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/maxdraki/trug/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/maxdraki/trug/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/maxdraki/trug/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/maxdraki/trug/compare/v0.5.0...v0.5.1
